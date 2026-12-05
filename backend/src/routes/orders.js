@@ -1,0 +1,528 @@
+const express = require('express');
+const pool = require('../db');
+const { requireRoles } = require('../middleware/auth');
+
+const router = express.Router();
+
+const PACKAGE_DRINK_NAME = 'Teh Manis/Tawar (Ice)';
+
+const FIXED_PACKAGE_FOOD = {
+  'OBOX 1': 'Nasi Chicken Katsu',
+  'Sambal 1': 'Nasi Ayam Geprek',
+  'Sambal 2': 'Nasi Ayam Bakar',
+  BBC: 'Black Burger Chicken',
+  BBB: 'Black Burger Beef',
+};
+
+const OBOX_2_CHOICES = new Set([
+  'Nasi Goreng Telur',
+  'Nasi Goreng Hijau',
+  'Nasi Goreng Ayam',
+]);
+
+/**
+ * Validasi payload pembuatan pesanan baru.
+ * Mengembalikan string pesan error (bahasa Indonesia) jika tidak valid, atau null jika valid.
+ */
+function validateCreateOrder(body) {
+  if (!body || typeof body !== 'object') {
+    return 'Data pesanan tidak valid.';
+  }
+
+  const existingOrderId =
+    body.order_id !== undefined && body.order_id !== null
+      ? Number(body.order_id)
+      : null;
+
+  if (existingOrderId !== null && (!Number.isInteger(existingOrderId) || existingOrderId <= 0)) {
+    return 'order_id tidak valid.';
+  }
+
+  if (!existingOrderId) {
+    const tableNumber =
+      body.table_number !== undefined && body.table_number !== null
+        ? String(body.table_number).trim()
+        : '';
+
+    if (!tableNumber) {
+      return 'Nomor meja wajib diisi.';
+    }
+  }
+
+  if (!Array.isArray(body.items) || body.items.length === 0) {
+    return 'Pesanan harus berisi minimal 1 item menu.';
+  }
+
+  for (let i = 0; i < body.items.length; i++) {
+    const item = body.items[i];
+    if (!item || typeof item !== 'object') {
+      return `Format item ke-${i + 1} tidak valid.`;
+    }
+
+    const menuItemId = Number(item.menu_item_id);
+    if (!Number.isInteger(menuItemId) || menuItemId <= 0) {
+      return `menu_item_id pada item ke-${i + 1} tidak valid.`;
+    }
+
+    const quantity = Number(item.quantity);
+    if (!Number.isInteger(quantity) || quantity <= 0) {
+      return `Jumlah (quantity) pada item ke-${i + 1} harus lebih dari 0.`;
+    }
+  }
+
+  return null;
+}
+
+/**
+ * POST /api/orders
+ * Membuat pesanan baru dan otomatis memecahnya menjadi tiket per stasiun ('kitchen' / 'bar')
+ * dalam satu transaksi database.
+ */
+router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
+  const validationError = validateCreateOrder(req.body);
+  if (validationError) {
+    return res.status(400).json({ error: validationError });
+  }
+
+  const existingOrderId =
+    req.body.order_id !== undefined && req.body.order_id !== null
+      ? Number(req.body.order_id)
+      : null;
+  const tableNumber = req.body.table_number ? String(req.body.table_number).trim() : '';
+  const customerName = req.body.customer_name
+    ? String(req.body.customer_name).trim()
+    : null;
+  const items = req.body.items.map((item) => ({
+    menu_item_id: Number(item.menu_item_id),
+    selected_menu_item_id:
+      item.selected_menu_item_id !== undefined && item.selected_menu_item_id !== null
+        ? Number(item.selected_menu_item_id)
+        : null,
+    quantity: Number(item.quantity),
+    notes:
+      typeof item.notes === 'string' && item.notes.trim()
+        ? item.notes.trim().slice(0, 250)
+        : null,
+  }));
+
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    // Ambil data menu termasuk station ('kitchen' | 'bar')
+    const uniqueMenuIds = [
+      ...new Set(
+        items
+          .flatMap((i) => [i.menu_item_id, i.selected_menu_item_id])
+          .filter((id) => Number.isInteger(id) && id > 0)
+      ),
+    ];
+    const menuCheck = await client.query(
+      'SELECT id, name, category, price, station FROM menu_items WHERE id = ANY($1::int[])',
+      [uniqueMenuIds]
+    );
+
+    const foundMenuMap = new Map(menuCheck.rows.map((row) => [row.id, row]));
+    const missingIds = uniqueMenuIds.filter((id) => !foundMenuMap.has(id));
+
+    if (missingIds.length > 0) {
+      await client.query('ROLLBACK');
+      return res.status(400).json({
+        error: `Menu dengan ID ${missingIds.join(', ')} tidak ditemukan.`,
+      });
+    }
+
+    // Jika ada Menu Paket, siapkan komponen makanan & Es Teh Manis untuk dipecah ke Kitchen & Bar
+    const hasPackage = items.some((i) => foundMenuMap.get(i.menu_item_id)?.category === 'Menu Paket');
+    let componentByName = new Map();
+    if (hasPackage) {
+      const compRes = await client.query(
+        `SELECT id, name, category, price, station
+         FROM menu_items
+         WHERE name = ANY($1::text[])`,
+        [[PACKAGE_DRINK_NAME, ...Object.values(FIXED_PACKAGE_FOOD)]]
+      );
+      componentByName = new Map(compRes.rows.map((r) => [r.name, r]));
+    }
+
+    // Ekspansi item (menu biasa tetap 1 baris; Menu Paket dipecah ke komponen Kitchen + Bar)
+    const expandedItems = [];
+    for (const item of items) {
+      const menuInfo = foundMenuMap.get(item.menu_item_id);
+      if (menuInfo.category !== 'Menu Paket') {
+        expandedItems.push({
+          menu_item_id: item.menu_item_id,
+          quantity: item.quantity,
+          unit_price: null,
+          notes: item.notes,
+          menuInfo,
+        });
+        continue;
+      }
+
+      const drinkInfo = componentByName.get(PACKAGE_DRINK_NAME);
+      if (!drinkInfo) {
+        await client.query('ROLLBACK');
+        return res.status(500).json({
+          error: `Komponen minuman '${PACKAGE_DRINK_NAME}' belum ada di database.`,
+        });
+      }
+
+      let foodInfo = null;
+      if (FIXED_PACKAGE_FOOD[menuInfo.name]) {
+        foodInfo = componentByName.get(FIXED_PACKAGE_FOOD[menuInfo.name]);
+      } else if (menuInfo.name === 'OBOX 2') {
+        const chosen = item.selected_menu_item_id ? foundMenuMap.get(item.selected_menu_item_id) : null;
+        if (!chosen || !OBOX_2_CHOICES.has(chosen.name)) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            error: 'Pilih varian Nasi Goreng (Telur, Hijau, atau Ayam) untuk paket OBOX 2.',
+          });
+        }
+        foodInfo = chosen;
+      } else if (menuInfo.name === 'OBOX 3') {
+        const chosen = item.selected_menu_item_id ? foundMenuMap.get(item.selected_menu_item_id) : null;
+        if (!chosen || chosen.category !== 'Camilan' || chosen.price !== 15000) {
+          await client.query('ROLLBACK');
+          return res.status(400).json({
+            error: 'Pilih varian Camilan harga Rp 15.000 untuk paket OBOX 3.',
+          });
+        }
+        foodInfo = chosen;
+      }
+
+      if (!foodInfo) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Komponen makanan untuk paket '${menuInfo.name}' tidak ditemukan.`,
+        });
+      }
+
+      const pkgTag = `Paket ${menuInfo.name}`;
+      const foodNote = item.notes ? `${pkgTag} - ${item.notes}` : pkgTag;
+
+      // Harga paket dicatat di item makanan agar total tagihan & rekap tetap akurat sesuai harga paket
+      expandedItems.push({
+        menu_item_id: foodInfo.id,
+        quantity: item.quantity,
+        unit_price: menuInfo.price,
+        notes: foodNote,
+        menuInfo: foodInfo,
+      });
+      expandedItems.push({
+        menu_item_id: drinkInfo.id,
+        quantity: item.quantity,
+        unit_price: 0,
+        notes: pkgTag,
+        menuInfo: drinkInfo,
+      });
+    }
+
+    let createdOrder;
+
+    if (existingOrderId) {
+      const existingOrderRes = await client.query(
+        `SELECT id, daily_number, table_number, customer_name, tab_status, closed_at, estimated_minutes, created_at
+         FROM orders WHERE id = $1 FOR UPDATE`,
+        [existingOrderId]
+      );
+      if (existingOrderRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ error: 'Tab pesanan tidak ditemukan.' });
+      }
+      if (existingOrderRes.rows[0].tab_status !== 'open') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: 'Tab pesanan sudah ditutup (Closed). Buka kembali tab jika ingin menambah item.',
+        });
+      }
+      createdOrder = existingOrderRes.rows[0];
+    } else {
+      // 1. Hitung nomor urut harian (reset ke 1 setiap ganti tanggal di Asia/Jakarta)
+      const dailyRes = await client.query(
+        `SELECT COALESCE(MAX(daily_number), 0) + 1 AS next_num
+         FROM orders
+         WHERE (created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date`
+      );
+      const dailyNumber = dailyRes.rows[0].next_num;
+
+      // 2. Simpan order induk (default tab_status = 'open')
+      const orderResult = await client.query(
+        `INSERT INTO orders (daily_number, table_number, customer_name)
+         VALUES ($1, $2, $3)
+         RETURNING id, daily_number, table_number, customer_name, tab_status, closed_at, estimated_minutes, created_at`,
+        [dailyNumber, tableNumber, customerName]
+      );
+      createdOrder = orderResult.rows[0];
+    }
+
+    // 2. Kelompokkan item (hasil ekspansi paket) berdasarkan station ('kitchen' atau 'bar')
+    const itemsByStation = new Map();
+    for (const entry of expandedItems) {
+      const station = entry.menuInfo.station;
+      if (!itemsByStation.has(station)) {
+        itemsByStation.set(station, []);
+      }
+      itemsByStation.get(station).push(entry);
+    }
+
+    // 3. Buat tiket per stasiun dan simpan order_items yang terhubung ke tiket tersebut
+    const createdTickets = [];
+    for (const [station, stationItems] of itemsByStation.entries()) {
+      const ticketResult = await client.query(
+        `INSERT INTO order_tickets (order_id, station)
+         VALUES ($1, $2)
+         RETURNING id, order_id, station, status, created_at`,
+        [createdOrder.id, station]
+      );
+      const createdTicket = ticketResult.rows[0];
+
+      const insertedItems = [];
+      for (const entry of stationItems) {
+        const itemResult = await client.query(
+          `INSERT INTO order_items (order_id, ticket_id, menu_item_id, quantity, unit_price, notes)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           RETURNING id, menu_item_id, quantity, unit_price, notes`,
+          [
+            createdOrder.id,
+            createdTicket.id,
+            entry.menu_item_id,
+            entry.quantity,
+            entry.unit_price,
+            entry.notes,
+          ]
+        );
+        insertedItems.push({
+          ...itemResult.rows[0],
+          price: entry.unit_price !== null ? entry.unit_price : entry.menuInfo.price,
+          name: entry.menuInfo.name,
+          category: entry.menuInfo.category,
+          station: entry.menuInfo.station,
+        });
+      }
+
+      createdTickets.push({
+        ...createdTicket,
+        daily_number: createdOrder.daily_number,
+        table_number: createdOrder.table_number,
+        customer_name: createdOrder.customer_name,
+        items: insertedItems,
+      });
+    }
+
+    await client.query('COMMIT');
+
+    const payload = {
+      ...createdOrder,
+      tickets: createdTickets,
+    };
+
+    const io = req.app.get('io');
+    if (io) {
+      for (const ticket of createdTickets) {
+        io.to(ticket.station).to('dashboard').emit('ticket:new', ticket);
+      }
+      io.to('waiter').to('dashboard').emit(existingOrderId ? 'order:updated' : 'order:new', payload);
+    }
+
+    return res.status(201).json(payload);
+  } catch (err) {
+    await client.query('ROLLBACK');
+    return next(err);
+  } finally {
+    client.release();
+  }
+});
+
+/**
+ * GET /api/orders/stats
+ * Ringkasan rekap penghasilan kotor (Closed Tab) & tagihan berjalan (Open Tab) + top 5 menu bulan ini.
+ */
+router.get('/stats', requireRoles('manager'), async (req, res, next) => {
+  try {
+    const summaryRes = await pool.query(
+      `SELECT
+         COUNT(DISTINCT CASE
+           WHEN o.tab_status = 'closed'
+            AND (o.created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date
+           THEN o.id END)::int AS orders_today,
+         COUNT(DISTINCT CASE
+           WHEN o.tab_status = 'closed'
+            AND date_trunc('month', o.created_at AT TIME ZONE 'Asia/Jakarta') = date_trunc('month', NOW() AT TIME ZONE 'Asia/Jakarta')
+           THEN o.id END)::int AS orders_month,
+         COALESCE(SUM(CASE
+           WHEN o.tab_status = 'closed'
+            AND (o.created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date
+           THEN oi.quantity * COALESCE(oi.unit_price, m.price) ELSE 0 END), 0)::bigint AS gross_revenue_today,
+         COALESCE(SUM(CASE
+           WHEN o.tab_status = 'closed'
+            AND date_trunc('month', o.created_at AT TIME ZONE 'Asia/Jakarta') = date_trunc('month', NOW() AT TIME ZONE 'Asia/Jakarta')
+           THEN oi.quantity * COALESCE(oi.unit_price, m.price) ELSE 0 END), 0)::bigint AS gross_revenue_month,
+         COUNT(DISTINCT CASE WHEN o.tab_status = 'open' THEN o.id END)::int AS open_tabs_count,
+         COALESCE(SUM(CASE
+           WHEN o.tab_status = 'open'
+           THEN oi.quantity * COALESCE(oi.unit_price, m.price) ELSE 0 END), 0)::bigint AS open_tabs_revenue
+       FROM orders o
+       LEFT JOIN order_items oi ON oi.order_id = o.id
+       LEFT JOIN menu_items m ON m.id = oi.menu_item_id`
+    );
+
+    const topMenuRes = await pool.query(
+      `SELECT
+         m.id AS menu_item_id,
+         m.name,
+         m.category,
+         m.station,
+         SUM(oi.quantity)::int AS total_qty,
+         SUM(oi.quantity * COALESCE(oi.unit_price, m.price))::bigint AS total_revenue
+       FROM order_items oi
+       JOIN orders o ON o.id = oi.order_id
+       JOIN menu_items m ON m.id = oi.menu_item_id
+       WHERE o.tab_status = 'closed'
+         AND date_trunc('month', o.created_at AT TIME ZONE 'Asia/Jakarta') = date_trunc('month', NOW() AT TIME ZONE 'Asia/Jakarta')
+       GROUP BY m.id
+       ORDER BY total_qty DESC, total_revenue DESC
+       LIMIT 5`
+    );
+
+    const row = summaryRes.rows[0];
+    return res.json({
+      orders_today: row.orders_today,
+      orders_month: row.orders_month,
+      gross_revenue_today: Number(row.gross_revenue_today),
+      gross_revenue_month: Number(row.gross_revenue_month),
+      open_tabs_count: row.open_tabs_count,
+      open_tabs_revenue: Number(row.open_tabs_revenue),
+      top_menu_month: topMenuRes.rows.map((r) => ({
+        ...r,
+        total_revenue: Number(r.total_revenue),
+      })),
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * PATCH /api/orders/:id/tab
+ * Mengubah status tab pesanan antara 'open' dan 'closed'.
+ */
+router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next) => {
+  const orderId = Number(req.params.id);
+  if (!Number.isInteger(orderId) || orderId <= 0) {
+    return res.status(400).json({ error: 'ID pesanan tidak valid.' });
+  }
+
+  const tabStatus = typeof req.body?.tab_status === 'string' ? req.body.tab_status.trim() : '';
+  if (!['open', 'closed'].includes(tabStatus)) {
+    return res.status(400).json({ error: "tab_status harus 'open' atau 'closed'." });
+  }
+
+  try {
+    const updatedRes = await pool.query(
+      `UPDATE orders
+       SET tab_status = $1::varchar,
+           closed_at = CASE WHEN $1::text = 'closed' THEN NOW() ELSE NULL END
+       WHERE id = $2
+       RETURNING id, daily_number, table_number, customer_name, tab_status, closed_at, estimated_minutes, created_at`,
+      [tabStatus, orderId]
+    );
+
+    if (updatedRes.rows.length === 0) {
+      return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
+    }
+
+    const updatedOrder = updatedRes.rows[0];
+    const io = req.app.get('io');
+    if (io) {
+      io.to('waiter').to('dashboard').emit('order:tab_updated', updatedOrder);
+    }
+
+    return res.json(updatedOrder);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * GET /api/orders
+ * Mengambil seluruh pesanan beserta tiket dan item-nya, diurutkan FIFO (created_at ASC).
+ * Mendukung filter opsional ?tab_status=open|closed.
+ */
+router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
+  try {
+    const { tab_status: tabStatus } = req.query;
+    if (tabStatus !== undefined && !['open', 'closed'].includes(tabStatus)) {
+      return res.status(400).json({ error: "Parameter tab_status harus 'open' atau 'closed'." });
+    }
+
+    const params = [];
+    let whereClause = '';
+    if (tabStatus) {
+      params.push(tabStatus);
+      whereClause = 'WHERE o.tab_status = $1';
+    }
+
+    const result = await pool.query(
+      `SELECT
+         o.id,
+         o.daily_number,
+         o.table_number,
+         o.customer_name,
+         o.tab_status,
+         o.closed_at,
+         o.estimated_minutes,
+         o.created_at,
+         COALESCE((
+           SELECT SUM(oi2.quantity * COALESCE(oi2.unit_price, m2.price))::bigint
+           FROM order_items oi2
+           JOIN menu_items m2 ON m2.id = oi2.menu_item_id
+           WHERE oi2.order_id = o.id
+         ), 0) AS total_price,
+         COALESCE(
+           json_agg(
+             json_build_object(
+               'id', t.id,
+               'station', t.station,
+               'status', t.status,
+               'created_at', t.created_at,
+               'items', COALESCE(t_items.items, '[]'::json)
+             )
+             ORDER BY t.id ASC
+           ) FILTER (WHERE t.id IS NOT NULL),
+           '[]'::json
+         ) AS tickets
+       FROM orders o
+       LEFT JOIN order_tickets t ON t.order_id = o.id
+       LEFT JOIN LATERAL (
+         SELECT json_agg(
+           json_build_object(
+             'id', oi.id,
+             'menu_item_id', oi.menu_item_id,
+             'name', m.name,
+             'category', m.category,
+             'price', m.price,
+             'station', m.station,
+             'quantity', oi.quantity,
+             'notes', oi.notes
+           )
+           ORDER BY oi.id ASC
+         ) AS items
+         FROM order_items oi
+         JOIN menu_items m ON m.id = oi.menu_item_id
+         WHERE oi.ticket_id = t.id
+       ) t_items ON true
+       ${whereClause}
+       GROUP BY o.id
+       ORDER BY o.created_at ASC, o.id ASC`,
+      params
+    );
+
+    return res.json(result.rows.map((r) => ({ ...r, total_price: Number(r.total_price) })));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+module.exports = router;

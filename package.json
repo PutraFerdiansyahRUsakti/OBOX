@@ -1,0 +1,16 @@
+{
+  "name": "orangebox-kds",
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix backend run build",
+    "start": "npm --prefix backend start",
+    "dev": "npm --prefix backend run dev",
+    "migrate": "npm --prefix backend run migrate",
+    "import:menu": "npm --prefix backend run import:menu",
+    "seed:users": "npm --prefix backend run seed:users"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.14",
+    "@neon/env": "^2.1.17"
+  }
+}

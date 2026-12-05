@@ -1,0 +1,958 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  createOrder,
+  estimateOrderTime,
+  fetchMenu,
+  fetchOrders,
+  fetchTickets,
+  formatRupiah,
+  formatTime,
+  updateOrderTabStatus,
+} from '../api';
+import { createRoomSocket } from '../socket';
+
+const QUICK_TABLES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Takeaway'];
+const DISMISSED_KEY = 'orangebox_dismissed_ready_tickets';
+
+function loadDismissedIds() {
+  try {
+    const raw = localStorage.getItem(DISMISSED_KEY);
+    return new Set(raw ? JSON.parse(raw) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveDismissedIds(idSet) {
+  try {
+    // Simpan maksimal 100 ID terakhir agar localStorage tetap ringan
+    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...idSet].slice(-100)));
+  } catch {
+    // Abaikan jika storage penuh
+  }
+}
+
+export default function OrderPage() {
+  const [menu, setMenu] = useState([]);
+  const [loadingMenu, setLoadingMenu] = useState(true);
+  const [menuError, setMenuError] = useState('');
+
+  const [tableNumber, setTableNumber] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [search, setSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('Semua');
+  const [cart, setCart] = useState({});
+  const [itemNotes, setItemNotes] = useState({});
+  const [openNoteIds, setOpenNoteIds] = useState({});
+
+  const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [submitSuccess, setSubmitSuccess] = useState('');
+
+  const [estimateMinutes, setEstimateMinutes] = useState(null);
+  const [estimating, setEstimating] = useState(false);
+
+  const [readyKitchenTickets, setReadyKitchenTickets] = useState([]);
+  const [dismissedIds, setDismissedIds] = useState(loadDismissedIds);
+  const [socketConnected, setSocketConnected] = useState(false);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+
+  const [ordersTabList, setOrdersTabList] = useState([]);
+  const [activeView, setActiveView] = useState('order'); // 'order' | 'tabs'
+  const [tabFilter, setTabFilter] = useState('open'); // 'open' | 'closed'
+  const [activeTabOrder, setActiveTabOrder] = useState(null); // jika sedang menambah ke Open Tab
+  const [updatingTabId, setUpdatingTabId] = useState(null);
+  const [tabError, setTabError] = useState('');
+  const [variantModalPkg, setVariantModalPkg] = useState(null); // { pkgItem, choices }
+
+  useEffect(() => {
+    if (!mobileCartOpen && !variantModalPkg) return;
+    function handleKeyDown(e) {
+      if (e.key === 'Escape') {
+        setMobileCartOpen(false);
+        setVariantModalPkg(null);
+      }
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileCartOpen, variantModalPkg]);
+
+  const loadReadyKitchenTickets = useCallback(async () => {
+    try {
+      const tickets = await fetchTickets();
+      setReadyKitchenTickets(tickets.filter((t) => t.status === 'Ready to Serve'));
+    } catch {
+      // Abaikan sementara jika gagal muat notif awal
+    }
+  }, []);
+
+  const loadOrderTabs = useCallback(async () => {
+    try {
+      const data = await fetchOrders();
+      setOrdersTabList(data);
+      setTabError('');
+    } catch (err) {
+      setTabError(err.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    fetchMenu()
+      .then((data) => {
+        if (!active) return;
+        setMenu(data);
+        setMenuError('');
+      })
+      .catch((err) => {
+        if (!active) return;
+        setMenuError(err.message);
+      })
+      .finally(() => {
+        if (active) setLoadingMenu(false);
+      });
+
+    loadReadyKitchenTickets();
+    loadOrderTabs();
+
+    const socket = createRoomSocket('waiter');
+    socket.on('connect', () => setConnectedAndRefresh());
+    socket.on('disconnect', () => setSocketConnected(false));
+
+    function setConnectedAndRefresh() {
+      setSocketConnected(true);
+      loadReadyKitchenTickets();
+      loadOrderTabs();
+    }
+
+    // Tampilkan notifikasi Ready to Serve dari Kitchen maupun Bar
+    socket.on('ticket:updated', (ticket) => {
+      loadOrderTabs();
+      if (ticket.status !== 'Ready to Serve') {
+        return;
+      }
+      setReadyKitchenTickets((prev) => {
+        if (prev.some((t) => t.id === ticket.id)) {
+          return prev.map((t) => (t.id === ticket.id ? ticket : t));
+        }
+        return [ticket, ...prev];
+      });
+    });
+
+    socket.on('order:new', () => loadOrderTabs());
+    socket.on('order:updated', () => loadOrderTabs());
+    socket.on('order:tab_updated', () => loadOrderTabs());
+
+    const interval = setInterval(() => {
+      if (!socket.connected) {
+        loadReadyKitchenTickets();
+        loadOrderTabs();
+      }
+    }, 10000);
+
+    return () => {
+      active = false;
+      clearInterval(interval);
+      socket.disconnect();
+    };
+  }, [loadReadyKitchenTickets, loadOrderTabs]);
+
+  const visibleReadyAlerts = useMemo(
+    () => readyKitchenTickets.filter((t) => !dismissedIds.has(`${t.id}:${t.created_at}`)),
+    [readyKitchenTickets, dismissedIds]
+  );
+
+  function dismissTicket(ticket) {
+    setDismissedIds((prev) => {
+      const next = new Set(prev);
+      next.add(`${ticket.id}:${ticket.created_at}`);
+      saveDismissedIds(next);
+      return next;
+    });
+  }
+
+  function dismissAllTickets() {
+    setDismissedIds((prev) => {
+      const next = new Set(prev);
+      visibleReadyAlerts.forEach((t) => next.add(`${t.id}:${t.created_at}`));
+      saveDismissedIds(next);
+      return next;
+    });
+  }
+
+  const categories = useMemo(() => {
+    const unique = Array.from(new Set(menu.map((m) => m.category)));
+    return ['Semua', ...unique];
+  }, [menu]);
+
+  const filteredMenu = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return menu.filter((item) => {
+      const matchCat = selectedCategory === 'Semua' || item.category === selectedCategory;
+      const matchSearch = !q || item.name.toLowerCase().includes(q);
+      return matchCat && matchSearch;
+    });
+  }, [menu, selectedCategory, search]);
+
+  const cartItems = useMemo(() => {
+    return Object.entries(cart)
+      .filter(([, entry]) => entry && entry.quantity > 0)
+      .map(([cartKey, entry]) => {
+        const item = menu.find((m) => m.id === entry.menuItemId);
+        if (!item) return null;
+        return {
+          ...item,
+          cartKey,
+          selectedMenuItemId: entry.selectedMenuItemId || null,
+          selectedName: entry.selectedName || null,
+          displayName: entry.selectedName ? `${item.name} (${entry.selectedName})` : item.name,
+          quantity: entry.quantity,
+        };
+      })
+      .filter(Boolean);
+  }, [cart, menu]);
+
+  const totalPrice = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
+    [cartItems]
+  );
+
+  function getPackageChoices(pkgName) {
+    if (pkgName === 'OBOX 2') {
+      return menu.filter((m) =>
+        ['Nasi Goreng Telur', 'Nasi Goreng Hijau', 'Nasi Goreng Ayam'].includes(m.name)
+      );
+    }
+    if (pkgName === 'OBOX 3') {
+      return menu.filter((m) => m.category === 'Camilan' && m.price === 15000);
+    }
+    return [];
+  }
+
+  function updateCartKeyQty(cartKey, menuItemId, delta, selectedItem = null) {
+    setCart((prev) => {
+      const existing = prev[cartKey];
+      const nextQty = Math.max(0, (existing?.quantity || 0) + delta);
+      const next = { ...prev };
+      if (nextQty === 0) {
+        delete next[cartKey];
+      } else {
+        next[cartKey] = {
+          menuItemId,
+          selectedMenuItemId: selectedItem ? selectedItem.id : existing?.selectedMenuItemId || null,
+          selectedName: selectedItem ? selectedItem.name : existing?.selectedName || null,
+          quantity: nextQty,
+        };
+      }
+      return next;
+    });
+    setEstimateMinutes(null);
+  }
+
+  function handleMenuPlus(item) {
+    if (item.category === 'Menu Paket' && (item.name === 'OBOX 2' || item.name === 'OBOX 3')) {
+      const choices = getPackageChoices(item.name);
+      setVariantModalPkg({ pkgItem: item, choices });
+      return;
+    }
+    updateCartKeyQty(String(item.id), item.id, 1);
+  }
+
+  function handleMenuMinus(item) {
+    const matchingKeys = Object.keys(cart).filter((k) => cart[k]?.menuItemId === item.id);
+    if (matchingKeys.length === 0) return;
+    const lastKey = matchingKeys[matchingKeys.length - 1];
+    updateCartKeyQty(lastKey, item.id, -1);
+  }
+
+  function getMenuTotalQty(menuId) {
+    return Object.values(cart).reduce(
+      (sum, entry) => sum + (entry?.menuItemId === menuId ? entry.quantity : 0),
+      0
+    );
+  }
+
+  async function handleEstimate() {
+    if (cartItems.length === 0) return;
+    setEstimating(true);
+    try {
+      const res = await estimateOrderTime(
+        cartItems.map((i) => ({ menu_item_id: i.id, quantity: i.quantity }))
+      );
+      setEstimateMinutes(res.estimated_minutes);
+    } catch {
+      setEstimateMinutes(null);
+    } finally {
+      setEstimating(false);
+    }
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setSubmitError('');
+    setSubmitSuccess('');
+
+    if (!activeTabOrder && !tableNumber.trim()) {
+      setSubmitError('Nomor meja wajib diisi sebelum mengirim pesanan.');
+      return;
+    }
+    if (cartItems.length === 0) {
+      setSubmitError('Pilih minimal 1 menu terlebih dahulu.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const result = await createOrder({
+        order_id: activeTabOrder ? activeTabOrder.id : undefined,
+        table_number: activeTabOrder ? activeTabOrder.table_number : tableNumber.trim(),
+        customer_name: activeTabOrder ? activeTabOrder.customer_name : customerName.trim() || null,
+        items: cartItems.map((i) => ({
+          menu_item_id: i.id,
+          selected_menu_item_id: i.selectedMenuItemId || undefined,
+          quantity: i.quantity,
+          notes: itemNotes[i.cartKey]?.trim() || null,
+        })),
+      });
+
+      const ticketSummary = (result.tickets || [])
+        .map((t) => `${t.station === 'kitchen' ? 'Kitchen' : 'Bar'} #${t.id}`)
+        .join(' & ');
+
+      setSubmitSuccess(
+        activeTabOrder
+          ? `Tambahan item untuk Meja ${result.table_number} (Order #${result.daily_number || result.id}) terkirim (${ticketSummary}).`
+          : `Pesanan baru Meja ${result.table_number} (Order #${result.daily_number || result.id}) terkirim (${ticketSummary}).`
+      );
+      setCart({});
+      setItemNotes({});
+      setOpenNoteIds({});
+      setActiveTabOrder(null);
+      setCustomerName('');
+      setTableNumber('');
+      setEstimateMinutes(null);
+      setMobileCartOpen(false);
+      loadOrderTabs();
+    } catch (err) {
+      setSubmitError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleToggleTab(order, nextTabStatus) {
+    setUpdatingTabId(order.id);
+    setTabError('');
+    try {
+      await updateOrderTabStatus(order.id, nextTabStatus);
+      if (activeTabOrder?.id === order.id && nextTabStatus === 'closed') {
+        setActiveTabOrder(null);
+      }
+      await loadOrderTabs();
+    } catch (err) {
+      setTabError(err.message);
+    } finally {
+      setUpdatingTabId(null);
+    }
+  }
+
+  const filteredTabs = useMemo(
+    () => ordersTabList.filter((o) => o.tab_status === tabFilter),
+    [ordersTabList, tabFilter]
+  );
+
+  return (
+    <div className="container has-mobile-bar">
+      <div className="page-header">
+        <div>
+          <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Kasir &amp; Waiter: Input Pesanan</h1>
+          <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+            Pesanan makanan otomatis ke Kitchen, minuman dan roti bakar ke Bar.
+          </div>
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <div className="table-chips" style={{ marginBottom: 0 }}>
+            <button
+              type="button"
+              className={`chip ${activeView === 'order' ? 'selected' : ''}`}
+              onClick={() => setActiveView('order')}
+            >
+              Input Pesanan
+            </button>
+            <button
+              type="button"
+              className={`chip ${activeView === 'tabs' ? 'selected' : ''}`}
+              onClick={() => {
+                setActiveView('tabs');
+                loadOrderTabs();
+              }}
+            >
+              Open &amp; Closed Tab ({ordersTabList.filter((o) => o.tab_status === 'open').length})
+            </button>
+          </div>
+          <span className={`conn-pill ${socketConnected ? 'online' : 'offline'}`}>
+            {socketConnected ? 'Real-time Aktif' : 'Mode Polling'}
+          </span>
+        </div>
+      </div>
+
+      {/* Panel Khusus Pesanan Siap Antar (Kitchen & Bar) */}
+      <section className="ready-panel">
+        <div className="ready-panel-header">
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <span className="ready-dot" />
+            <strong>Siap Antar (Kitchen &amp; Bar)</strong>
+            <span className="badge badge-Ready">{visibleReadyAlerts.length}</span>
+          </div>
+          {visibleReadyAlerts.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              style={{ padding: '0.25rem 0.65rem', fontSize: '0.78rem' }}
+              onClick={dismissAllTickets}
+            >
+              Tandai Semua Diantar
+            </button>
+          )}
+        </div>
+
+        {visibleReadyAlerts.length === 0 ? (
+          <div style={{ fontSize: '0.85rem', color: 'var(--muted)' }}>
+            Belum ada pesanan dari Kitchen atau Bar yang berstatus Ready to Serve.
+          </div>
+        ) : (
+          <div className="ready-list">
+            {visibleReadyAlerts.map((ticket) => (
+              <div key={ticket.id} className="ready-item">
+                <div>
+                  <div style={{ fontWeight: 700, fontSize: '0.95rem', display: 'flex', alignItems: 'center', gap: '0.4rem', flexWrap: 'wrap' }}>
+                    <span className={`badge ${ticket.station === 'kitchen' ? 'badge-kitchen' : 'badge-bar'}`}>
+                      {ticket.station === 'kitchen' ? 'Kitchen' : 'Bar'}
+                    </span>
+                    <span>
+                      Meja {ticket.table_number}
+                      {ticket.customer_name ? ` (${ticket.customer_name})` : ''}
+                    </span>
+                    <span className="mono-num" style={{ fontWeight: 400, color: 'var(--muted)', fontSize: '0.8rem' }}>
+                      Tiket #{ticket.id} &bull; {formatTime(ticket.created_at)}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.85rem', color: '#065f46', marginTop: '0.15rem' }}>
+                    {(ticket.items || []).map((i) => `${i.name} x${i.quantity}`).join(', ')}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ready"
+                  style={{ padding: '0.35rem 0.75rem', fontSize: '0.82rem', whiteSpace: 'nowrap' }}
+                  onClick={() => dismissTicket(ticket)}
+                >
+                  Sudah Diantar
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {activeView === 'order' && (
+        <div className="grid-order">
+        {/* Kiri: Daftar Menu */}
+        <div className="card">
+          <label htmlFor="menu-search" className="sr-only">
+            Cari menu
+          </label>
+          <input
+            id="menu-search"
+            type="text"
+            className="input"
+            placeholder="Cari menu (contoh: Nasi Goreng, Roti Bakar, Kopi)..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            style={{ marginBottom: '0.75rem' }}
+          />
+
+          <div className="table-chips">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                className={`chip ${selectedCategory === cat ? 'selected' : ''}`}
+                onClick={() => setSelectedCategory(cat)}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+
+          {menuError && <div className="alert alert-error">{menuError}</div>}
+
+          {loadingMenu ? (
+            <p style={{ color: 'var(--muted)' }}>Memuat daftar menu...</p>
+          ) : (
+            <div className="menu-grid">
+              {filteredMenu.map((item) => {
+                const qty = getMenuTotalQty(item.id);
+                return (
+                  <div
+                    key={item.id}
+                    className="menu-card"
+                    style={{
+                      borderColor: qty > 0 ? 'var(--primary)' : 'var(--border)',
+                      background: qty > 0 ? '#fffaf5' : 'var(--surface)',
+                    }}
+                  >
+                    <div>
+                      {item.image_url ? (
+                        <img
+                          src={item.image_url}
+                          alt={item.name}
+                          width="320"
+                          height="200"
+                          className="menu-thumb"
+                        />
+                      ) : (
+                        <div className="menu-thumb-placeholder" aria-hidden="true">
+                          <img
+                            src="/logo-orangebox.png"
+                            alt=""
+                            width="76"
+                            height="60"
+                            className="menu-placeholder-logo"
+                          />
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.25rem' }}>
+                        <span className={`badge ${item.station === 'kitchen' ? 'badge-kitchen' : 'badge-bar'}`}>
+                          {item.station === 'kitchen' ? 'Kitchen' : 'Bar'}
+                        </span>
+                        <span style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>{item.category}</span>
+                      </div>
+                      <div style={{ fontWeight: 700, marginTop: '0.35rem', fontSize: '0.94rem' }}>{item.name}</div>
+                      <div style={{ fontSize: '0.88rem', color: 'var(--primary-ink)', fontWeight: 700, marginTop: '0.15rem' }}>
+                        {formatRupiah(item.price)}
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '0.5rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-compact"
+                        aria-label={`Kurangi ${item.name}`}
+                        onClick={() => handleMenuMinus(item)}
+                        disabled={qty === 0}
+                      >
+                        -
+                      </button>
+                      <span className="mono-num" style={{ fontWeight: 700, minWidth: '1.5rem', textAlign: 'center' }}>{qty}</span>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-compact"
+                        aria-label={`Tambah ${item.name}`}
+                        onClick={() => handleMenuPlus(item)}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Kanan: Form Meja & Keranjang (Floating Drawer di HP, Sticky di Desktop) */}
+        <div
+          className={`order-cart-desktop order-cart-sticky ${mobileCartOpen ? 'mobile-open' : ''}`}
+          onClick={() => mobileCartOpen && setMobileCartOpen(false)}
+        >
+          <form
+            className="card order-cart-card"
+            onSubmit={handleSubmit}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+              <h2 style={{ margin: 0, fontSize: '1.1rem' }}>Detail Pesanan</h2>
+              <button
+                type="button"
+                className="btn btn-secondary btn-compact mobile-drawer-close"
+                onClick={() => setMobileCartOpen(false)}
+              >
+                Tutup
+              </button>
+            </div>
+
+          {submitError && <div className="alert alert-error">{submitError}</div>}
+          {submitSuccess && <div className="alert alert-success">{submitSuccess}</div>}
+
+          {activeTabOrder && (
+            <div className="alert alert-info" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+              <span>
+                Menambah ke Open Tab: <strong>Meja {activeTabOrder.table_number}</strong> (Order #{activeTabOrder.daily_number || activeTabOrder.id})
+              </span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-compact"
+                onClick={() => setActiveTabOrder(null)}
+              >
+                Batal
+              </button>
+            </div>
+          )}
+
+          {!activeTabOrder && (
+            <>
+              <label
+                htmlFor="order-table-number"
+                style={{ display: 'block', fontWeight: 600, fontSize: '0.88rem', marginBottom: '0.35rem' }}
+              >
+                Nomor Meja *
+              </label>
+              <div className="table-chips">
+                {QUICK_TABLES.map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`chip ${tableNumber === t ? 'selected' : ''}`}
+                    onClick={() => setTableNumber(t)}
+                  >
+                    {t}
+                  </button>
+                ))}
+              </div>
+              <input
+                id="order-table-number"
+                type="text"
+                className="input"
+                placeholder="Atau ketik nomor meja (misal: VIP-1)"
+                value={tableNumber}
+                onChange={(e) => setTableNumber(e.target.value)}
+                style={{ marginBottom: '0.85rem' }}
+              />
+
+              <label
+                htmlFor="order-customer-name"
+                style={{ display: 'block', fontWeight: 600, fontSize: '0.88rem', marginBottom: '0.35rem' }}
+              >
+                Nama Pelanggan (Opsional)
+              </label>
+              <input
+                id="order-customer-name"
+                type="text"
+                className="input"
+                placeholder="Contoh: Budi"
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                style={{ marginBottom: '1rem' }}
+              />
+            </>
+          )}
+
+          <h3 style={{ fontSize: '0.95rem', margin: '0 0 0.5rem 0' }}>
+            Keranjang ({cartItems.length} item)
+          </h3>
+
+          {cartItems.length === 0 ? (
+            <p style={{ color: 'var(--muted)', fontSize: '0.86rem', margin: '0 0 1rem 0' }}>
+              Belum ada item dipilih. Klik + pada daftar menu.
+            </p>
+          ) : (
+            <ul style={{ listStyle: 'none', padding: 0, margin: '0 0 1rem 0', maxHeight: '260px', overflowY: 'auto' }}>
+              {cartItems.map((item) => {
+                const noteVal = itemNotes[item.cartKey] || '';
+                const isNoteOpen = Boolean(openNoteIds[item.cartKey] || noteVal);
+                return (
+                  <li
+                    key={item.cartKey}
+                    style={{
+                      padding: '0.5rem 0',
+                      borderBottom: '1px solid var(--border)',
+                      fontSize: '0.88rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                      <div>
+                        <div style={{ fontWeight: 600 }}>{item.displayName}</div>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
+                          {item.quantity} x {formatRupiah(item.price)} &bull; {item.category === 'Menu Paket' ? 'Kitchen + Bar' : item.station === 'kitchen' ? 'Kitchen' : 'Bar'}
+                        </div>
+                      </div>
+                      <div style={{ textAlign: 'right' }}>
+                        <strong>{formatRupiah(item.price * item.quantity)}</strong>
+                        <div style={{ display: 'flex', gap: '0.25rem', justifyContent: 'flex-end', marginTop: '0.2rem' }}>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '0.15rem 0.45rem', fontSize: '0.72rem', minHeight: '28px' }}
+                            onClick={() => updateCartKeyQty(item.cartKey, item.id, -1)}
+                          >
+                            -
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            style={{ padding: '0.15rem 0.45rem', fontSize: '0.72rem', minHeight: '28px' }}
+                            onClick={() =>
+                              setOpenNoteIds((prev) => ({ ...prev, [item.cartKey]: !isNoteOpen }))
+                            }
+                          >
+                            {isNoteOpen ? 'Tutup' : '+ Catatan'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {isNoteOpen && (
+                      <>
+                        <label htmlFor={`note-${item.cartKey}`} className="sr-only">
+                          Catatan untuk {item.displayName}
+                        </label>
+                        <input
+                          id={`note-${item.cartKey}`}
+                          type="text"
+                          className="input"
+                          placeholder="Catatan (misal: sambal pisah, tidak pedas)..."
+                          value={noteVal}
+                          maxLength={250}
+                          onChange={(e) =>
+                            setItemNotes((prev) => ({ ...prev, [item.cartKey]: e.target.value }))
+                          }
+                          style={{ marginTop: '0.4rem', fontSize: '0.82rem', minHeight: '36px', padding: '0.35rem 0.55rem' }}
+                        />
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '1.05rem', marginBottom: '0.75rem' }}>
+            <span>Total</span>
+            <span>{formatRupiah(totalPrice)}</span>
+          </div>
+
+          {estimateMinutes !== null && (
+            <div className="alert alert-info" style={{ marginBottom: '0.75rem', padding: '0.55rem 0.75rem' }}>
+              Perkiraan waktu (stub): <strong>~{estimateMinutes} menit</strong>
+            </div>
+          )}
+
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={cartItems.length === 0 || estimating}
+              onClick={handleEstimate}
+            >
+              {estimating ? 'Hitung...' : 'Estimasi'}
+            </button>
+
+            <button
+              type="submit"
+              className="btn btn-primary"
+              style={{ flex: 1 }}
+              disabled={submitting}
+            >
+              {submitting ? 'Mengirim...' : 'Kirim Pesanan'}
+            </button>
+          </div>
+          </form>
+        </div>
+      </div>
+      )}
+
+      {/* Tampilan Daftar Open Tab & Closed Tab */}
+      {activeView === 'tabs' && (
+      <section style={{ marginTop: '0.5rem' }}>
+        <div className="page-header">
+          <div>
+            <h2 style={{ margin: 0, fontSize: '1.25rem' }}>Kelola Tab Pelanggan (Open / Closed Tab)</h2>
+            <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+              Open Tab bisa ditambah pesanan kapan saja. Tutup Tab saat sudah bayar agar masuk ke rekap penjualan.
+            </div>
+          </div>
+          <div className="table-chips" style={{ marginBottom: 0 }}>
+            <button
+              type="button"
+              className={`chip ${tabFilter === 'open' ? 'selected' : ''}`}
+              onClick={() => setTabFilter('open')}
+            >
+              Open Tab ({ordersTabList.filter((o) => o.tab_status === 'open').length})
+            </button>
+            <button
+              type="button"
+              className={`chip ${tabFilter === 'closed' ? 'selected' : ''}`}
+              onClick={() => setTabFilter('closed')}
+            >
+              Closed Tab ({ordersTabList.filter((o) => o.tab_status === 'closed').length})
+            </button>
+          </div>
+        </div>
+
+        {tabError && <div className="alert alert-error">{tabError}</div>}
+
+        {filteredTabs.length === 0 ? (
+          <div className="card" style={{ color: 'var(--muted)', textAlign: 'center', padding: '1.5rem' }}>
+            {tabFilter === 'open'
+              ? 'Belum ada Open Tab yang sedang berjalan.'
+              : 'Belum ada Closed Tab yang sudah dibayar.'}
+          </div>
+        ) : (
+          <div className="grid-tickets">
+            {filteredTabs.map((order) => (
+              <div key={order.id} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.75rem' }}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
+                    <strong style={{ fontSize: '1.05rem' }}>Meja {order.table_number}</strong>
+                    <span className={`badge ${order.tab_status === 'open' ? 'badge-Cooking' : 'badge-Ready'}`}>
+                      {order.tab_status === 'open' ? 'Open Tab' : 'Closed (Lunas)'}
+                    </span>
+                  </div>
+                  <div className="mono-num" style={{ fontSize: '0.8rem', color: 'var(--muted)', marginBottom: '0.5rem' }}>
+                    Order #{order.daily_number || order.id} &bull; {order.customer_name || 'Tanpa Nama'} &bull; {formatTime(order.created_at)}
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem', marginBottom: '0.6rem' }}>
+                    {(order.tickets || []).map((t) => (
+                      <div key={t.id} style={{ fontSize: '0.84rem', borderTop: '1px solid var(--border)', paddingTop: '0.35rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.2rem' }}>
+                          <span className={`badge ${t.station === 'kitchen' ? 'badge-kitchen' : 'badge-bar'}`}>
+                            {t.station === 'kitchen' ? 'Kitchen' : 'Bar'} #{t.id}
+                          </span>
+                          <span style={{ fontWeight: 600, color: 'var(--muted)' }}>{t.status}</span>
+                        </div>
+                        <ul style={{ margin: 0, paddingLeft: '1.1rem' }}>
+                          {(t.items || []).map((it) => (
+                            <li key={it.id}>
+                              {it.name} x{it.quantity}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, marginBottom: '0.65rem', borderTop: '1px solid var(--border)', paddingTop: '0.5rem' }}>
+                    <span>Total Tagihan</span>
+                    <span className="mono-num">{formatRupiah(order.total_price)}</span>
+                  </div>
+
+                  {order.tab_status === 'open' ? (
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ flex: 1 }}
+                        onClick={() => {
+                          setActiveTabOrder(order);
+                          setActiveView('order');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                      >
+                        + Tambah Item
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ready"
+                        disabled={updatingTabId === order.id}
+                        onClick={() => handleToggleTab(order, 'closed')}
+                      >
+                        {updatingTabId === order.id ? 'Menutup...' : 'Tutup Tab'}
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ width: '100%' }}
+                      disabled={updatingTabId === order.id}
+                      onClick={() => handleToggleTab(order, 'open')}
+                    >
+                      {updatingTabId === order.id ? 'Membuka...' : 'Buka Lagi (Open Tab)'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+      )}
+
+      {/* Floating Bottom Bar khusus HP/Tablet (<= 900px) */}
+      {activeView === 'order' && (
+      <div className="mobile-cart-bar">
+        <div>
+          <div className="mono-num" style={{ fontWeight: 800, fontSize: '0.98rem' }}>
+            {cartItems.length} item &bull; {formatRupiah(totalPrice)}
+          </div>
+          <div style={{ fontSize: '0.76rem', color: '#cbd5e1' }}>
+            {activeTabOrder
+              ? `Open Tab: Meja ${activeTabOrder.table_number}`
+              : tableNumber
+              ? `Meja ${tableNumber}`
+              : 'Meja belum dipilih'}
+          </div>
+        </div>
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => setMobileCartOpen(true)}
+        >
+          Detail Pesanan
+        </button>
+      </div>
+      )}
+      {/* Modal Pilihan Varian untuk OBOX 2 & OBOX 3 */}
+      {variantModalPkg && (
+        <div
+          className="modal-backdrop"
+          onClick={() => setVariantModalPkg(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="variant-modal-title"
+        >
+          <div className="modal-box card-elevated" onClick={(e) => e.stopPropagation()}>
+            <h2 id="variant-modal-title" style={{ marginTop: 0, fontSize: '1.15rem' }}>
+              Pilih Varian {variantModalPkg.pkgItem.name}
+            </h2>
+            <p style={{ fontSize: '0.86rem', color: 'var(--muted)', marginTop: 0 }}>
+              {variantModalPkg.pkgItem.name === 'OBOX 3'
+                ? 'Pilih 1 Camilan harga Rp 15.000 (+ Es Teh Manis di Bar):'
+                : 'Pilih 1 Nasi Goreng (+ Es Teh Manis di Bar):'}
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '0.5rem' }}>
+              {variantModalPkg.choices.map((choice) => (
+                <button
+                  key={choice.id}
+                  type="button"
+                  className="btn btn-secondary"
+                  style={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                  onClick={() => {
+                    const key = `${variantModalPkg.pkgItem.id}:${choice.id}`;
+                    updateCartKeyQty(key, variantModalPkg.pkgItem.id, 1, choice);
+                    setVariantModalPkg(null);
+                  }}
+                >
+                  {choice.name}
+                </button>
+              ))}
+            </div>
+            <div style={{ textAlign: 'right', marginTop: '1rem' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setVariantModalPkg(null)}
+              >
+                Batal
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

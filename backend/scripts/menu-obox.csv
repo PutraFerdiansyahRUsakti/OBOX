@@ -1,0 +1,127 @@
+kategori,nama_menu,harga_hot_normal,harga_ice,tipe_item
+Camilan,Tahu Crispy,15000,,Makanan
+Camilan,Jamur Crispy,15000,,Makanan
+Camilan,Singkong Keju,15000,,Makanan
+Camilan,Cireng,15000,,Makanan
+Camilan,Pisang Goreng,15000,,Makanan
+Camilan,Pisang Molen,15000,,Makanan
+Camilan,Pisang Coklat,15000,,Makanan
+Camilan,Combro Pedas,15000,,Makanan
+Camilan,Ceker Mercon,15000,,Makanan
+Camilan,Keju Aroma,15000,,Makanan
+Camilan,French Fries,15000,,Makanan
+Camilan,Onion Ring,15000,,Makanan
+Camilan,Chicken Wings,15000,,Makanan
+Camilan,Pangsit Rebus,15000,,Makanan
+Camilan,Pangsit Goreng,15000,,Makanan
+Camilan,Pangsit Chili Oil,15000,,Makanan
+Camilan,Pastel,20000,,Makanan
+Camilan,Kebab Mini,20000,,Makanan
+Camilan,Risoles,20000,,Makanan
+Camilan,Messy Fries,20000,,Makanan
+Camilan,Sampler,25000,,Makanan
+Roti Bakar,Roti Bakar Coklat,12000,,Makanan
+Roti Bakar,Roti Bakar Kacang,12000,,Makanan
+Roti Bakar,Roti Bakar Keju,12000,,Makanan
+Roti Bakar,Roti Bakar Stroberi,12000,,Makanan
+Roti Bakar,Roti Bakar Nanas,12000,,Makanan
+Roti Bakar,Roti Bakar Srikaya,12000,,Makanan
+Roti Bakar,Roti Bakar 2 Rasa,15000,,Makanan
+Roti Bakar,Roti Bakar Tuna,18000,,Makanan
+Roti Bakar,Roti Bakar Smokebeef,18000,,Makanan
+Nasi & Nasi Goreng,Nasi Ayam S. Tempong,15000,,Makanan
+Nasi & Nasi Goreng,Nasi Ayam Geprek,23000,,Makanan
+Nasi & Nasi Goreng,Nasi Ayam S. Matah,23000,,Makanan
+Nasi & Nasi Goreng,Nasi Ayam Bakar,25000,,Makanan
+Nasi & Nasi Goreng,Nasi Chicken Katsu,23000,,Makanan
+Nasi & Nasi Goreng,Nasi Ikan Dory S. Matah,23000,,Makanan
+Nasi & Nasi Goreng,Nasi Pecak Nila Medan,25000,,Makanan
+Nasi & Nasi Goreng,Nasi Ikan Nila Bakar,23000,,Makanan
+Nasi & Nasi Goreng,Nasi Ikan Nila Goreng,23000,,Makanan
+Nasi & Nasi Goreng,Nasi Pecak Lele,20000,,Makanan
+Nasi & Nasi Goreng,Nasi Pecel Lele,18000,,Makanan
+Nasi & Nasi Goreng,Nasi Bebek Goreng,30000,,Makanan
+Nasi & Nasi Goreng,Nasi Goreng Hijau,20000,,Makanan
+Nasi & Nasi Goreng,Nasi Goreng Telur,20000,,Makanan
+Nasi & Nasi Goreng,Nasi Goreng Ayam,20000,,Makanan
+Nasi & Nasi Goreng,Nasi Goreng Spesial,25000,,Makanan
+Mie & Bihun,Mie Ayam/Yamin,15000,,Makanan
+Mie & Bihun,Mie Ayam/Yamin Bakso,17000,,Makanan
+Mie & Bihun,Mie Ayam/Yamin Jamur,20000,,Makanan
+Mie & Bihun,Mie Jawa Rebus,20000,,Makanan
+Mie & Bihun,Mie Jawa Goreng,20000,,Makanan
+Mie & Bihun,Kuetiau Goreng,20000,,Makanan
+Mie & Bihun,Bihun Goreng,20000,,Makanan
+Spaghetti,Bolognaise,25000,,Makanan
+Spaghetti,Aglio e Olio Ayam,25000,,Makanan
+Spaghetti,Aglio e Olio Udang,25000,,Makanan
+Spaghetti,Aglio e Olio Tuna,25000,,Makanan
+Spaghetti,Carbonara,25000,,Makanan
+Burger & Steak,Black Burger Beef,27000,,Makanan
+Burger & Steak,Black Burger Chicken,23000,,Makanan
+Burger & Steak,Chicken Steak,27000,,Makanan
+Burger & Steak,Crispy Chicken Steak,27000,,Makanan
+Burger & Steak,Fish and Chips,25000,,Makanan
+Sandwich,Sandwich Telur,20000,,Makanan
+Sandwich,Sandwich Tuna Mayo,25000,,Makanan
+Sandwich,Sandwich Smokebeef,25000,,Makanan
+Sandwich,Sandwich Spesial,27000,,Makanan
+Menu Paket,OBOX 1,25000,,Paket
+Menu Paket,OBOX 2,22000,,Paket
+Menu Paket,OBOX 3,20000,,Paket
+Menu Paket,Sambal 1,25000,,Paket
+Menu Paket,Sambal 2,27000,,Paket
+Menu Paket,BBC,28000,,Paket
+Menu Paket,BBB,30000,,Paket
+Tea,Teh Manis/Tawar,5000,7000,Minuman
+Tea,Lemon Tea,12000,13000,Minuman
+Tea,Lychee Tea,12000,13000,Minuman
+Tea,Dilmah Peach Tea,12000,13000,Minuman
+Tea,Dilmah English Breakfast Tea,12000,13000,Minuman
+Tea,Dilmah Chamomile Tea,12000,13000,Minuman
+Tea,Dilmah Earl Grey Tea,12000,13000,Minuman
+Tea,Dilmah Ocha Tea,12000,13000,Minuman
+Tea,Dilmah Peppermint Tea,12000,13000,Minuman
+Jus Buah,Mangga,15000,,Minuman
+Jus Buah,Jambu Merah,15000,,Minuman
+Jus Buah,Jeruk,15000,,Minuman
+Jus Buah,Nanas,15000,,Minuman
+Jus Buah,Stroberi,15000,,Minuman
+Jus Buah,Sirsak,15000,,Minuman
+Jus Buah,Semangka,15000,,Minuman
+Jus Buah,Naga,15000,,Minuman
+Mix Jus,Pink Fresh,17000,,Minuman
+Mix Jus,Cheerful Autumn,17000,,Minuman
+Mix Jus,Sunny Red,17000,,Minuman
+Mix Jus,Beautiful Island,17000,,Minuman
+Mix Jus,Delight Sunshine,17000,,Minuman
+Coffee,Espresso,13000,,Minuman
+Coffee,Double Espresso,15000,,Minuman
+Coffee,Americano,13000,15000,Minuman
+Coffee,Cappucino,15000,17000,Minuman
+Coffee,Coffee Latte,15000,17000,Minuman
+Coffee,Vietnam Coffee,15000,,Minuman
+Coffee,Kopi Seduh V60,15000,,Minuman
+Coffee,Kopi Tubruk,15000,,Minuman
+Coffee,Es Kopi Susu Butterscotch,18000,,Minuman
+Coffee,Es Kopi Susu Karamel,18000,,Minuman
+Coffee,Es Kopi Susu Gula Aren,18000,,Minuman
+Coffee,Es Kopi Susu Matcha,18000,,Minuman
+Coffee,Es Kopi Susu Coconut,18000,,Minuman
+Ice Blend,Bubblegum,15000,,Minuman
+Ice Blend,Caramel Machiato,15000,,Minuman
+Ice Blend,Chocolate,15000,,Minuman
+Ice Blend,Greentea,15000,,Minuman
+Ice Blend,Redvelvet,15000,,Minuman
+Ice Blend,Strawberry Milk,15000,,Minuman
+Ice Blend,Taro,15000,,Minuman
+Ice Blend,Vanilla,15000,,Minuman
+Lainnya,Lemon Chia,14000,15000,Minuman
+Lainnya,Chocolate,14000,15000,Minuman
+Lainnya,Green Tea,14000,15000,Minuman
+Lainnya,Thai Tea,14000,15000,Minuman
+Lainnya,Es Timun Serut,,15000,Minuman
+Lainnya,Rising Purple Tea,17000,,Minuman
+Lainnya,Wedang Uwuh,12000,,Minuman
+Lainnya,Air Mineral 600ml,6000,,Minuman
+Lainnya,Air Mineral 330ml,4000,,Minuman
