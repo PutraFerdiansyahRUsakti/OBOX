@@ -62,12 +62,12 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
       );
     });
 
-    // Fallback polling setiap 10 detik jika koneksi real-time terputus
+    // Fallback polling setiap 3 detik jika koneksi real-time tidak aktif (misal di Vercel)
     const interval = setInterval(() => {
       if (!socket.connected) {
         loadTickets();
       }
-    }, 10000);
+    }, 3000);
 
     return () => {
       clearInterval(interval);

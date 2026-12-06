@@ -109,7 +109,7 @@ export default function DashboardPage() {
       if (!socket.connected) {
         loadAll();
       }
-    }, 10000);
+    }, 3000);
 
     return () => {
       clearInterval(interval);

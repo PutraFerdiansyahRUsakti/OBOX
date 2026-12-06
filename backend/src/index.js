@@ -115,6 +115,10 @@ app.use((err, req, res, next) => {
   return res.status(500).json({ error: 'Terjadi kesalahan pada server.' });
 });
 
-server.listen(PORT, () => {
-  console.log(`Server berjalan di http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`Server berjalan di http://localhost:${PORT}`);
+  });
+}
+
+module.exports = app;

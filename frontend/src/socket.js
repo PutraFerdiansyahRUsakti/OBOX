@@ -7,6 +7,7 @@ export function createRoomSocket(room) {
     auth: { token: getAuthToken() },
     transports: ['websocket', 'polling'],
     reconnection: true,
+    reconnectionAttempts: 2,
     reconnectionDelay: 1500,
   });
 }

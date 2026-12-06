@@ -165,7 +165,7 @@ export default function OrderPage() {
         loadReadyKitchenTickets();
         loadOrderTabs();
       }
-    }, 10000);
+    }, 3000);
 
     return () => {
       active = false;
