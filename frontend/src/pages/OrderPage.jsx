@@ -10,8 +10,10 @@ import {
   updateOrderTabStatus,
 } from '../api';
 import { createRoomSocket } from '../socket';
+import { useToast } from '../components/ToastProvider';
 
 const QUICK_TABLES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Takeaway'];
+const PACKAGE_DRINKS = ['Es Teh Manis', 'Teh Manis', 'Es Teh Tawar', 'Teh Tawar'];
 const DISMISSED_KEY = 'orangebox_dismissed_ready_tickets';
 
 function loadDismissedIds() {
@@ -33,6 +35,7 @@ function saveDismissedIds(idSet) {
 }
 
 export default function OrderPage() {
+  const { showToast } = useToast();
   const [menu, setMenu] = useState([]);
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [menuError, setMenuError] = useState('');
@@ -63,7 +66,7 @@ export default function OrderPage() {
   const [activeTabOrder, setActiveTabOrder] = useState(null); // jika sedang menambah ke Open Tab
   const [updatingTabId, setUpdatingTabId] = useState(null);
   const [tabError, setTabError] = useState('');
-  const [variantModalPkg, setVariantModalPkg] = useState(null); // { pkgItem, choices }
+  const [variantModalPkg, setVariantModalPkg] = useState(null); // { pkgItem, choices, selectedDrink }
 
   useEffect(() => {
     if (!mobileCartOpen && !variantModalPkg) return;
@@ -80,7 +83,9 @@ export default function OrderPage() {
   const loadReadyKitchenTickets = useCallback(async () => {
     try {
       const tickets = await fetchTickets();
-      setReadyKitchenTickets(tickets.filter((t) => t.status === 'Ready to Serve'));
+      setReadyKitchenTickets(
+        tickets.filter((t) => t.status === 'Ready to Serve' && t.tab_status !== 'closed')
+      );
     } catch {
       // Abaikan sementara jika gagal muat notif awal
     }
@@ -132,7 +137,16 @@ export default function OrderPage() {
         return;
       }
       setReadyKitchenTickets((prev) => {
-        if (prev.some((t) => t.id === ticket.id)) {
+        const exists = prev.some((t) => t.id === ticket.id);
+        if (!exists) {
+          showToast({
+            type: 'success',
+            title: `Siap Antar (${ticket.station === 'kitchen' ? 'Kitchen' : 'Bar'})`,
+            message: `Meja ${ticket.table_number} - Tiket #${ticket.id} siap diantar.`,
+            sound: true,
+          });
+        }
+        if (exists) {
           return prev.map((t) => (t.id === ticket.id ? ticket : t));
         }
         return [ticket, ...prev];
@@ -141,7 +155,10 @@ export default function OrderPage() {
 
     socket.on('order:new', () => loadOrderTabs());
     socket.on('order:updated', () => loadOrderTabs());
-    socket.on('order:tab_updated', () => loadOrderTabs());
+    socket.on('order:tab_updated', () => {
+      loadOrderTabs();
+      loadReadyKitchenTickets();
+    });
 
     const interval = setInterval(() => {
       if (!socket.connected) {
@@ -205,7 +222,14 @@ export default function OrderPage() {
           cartKey,
           selectedMenuItemId: entry.selectedMenuItemId || null,
           selectedName: entry.selectedName || null,
-          displayName: entry.selectedName ? `${item.name} (${entry.selectedName})` : item.name,
+          selectedDrink: entry.selectedDrink || null,
+          displayName: [
+            item.name,
+            entry.selectedName ? `(${entry.selectedName})` : null,
+            entry.selectedDrink ? `• ${entry.selectedDrink}` : null,
+          ]
+            .filter(Boolean)
+            .join(' '),
           quantity: entry.quantity,
         };
       })
@@ -229,7 +253,7 @@ export default function OrderPage() {
     return [];
   }
 
-  function updateCartKeyQty(cartKey, menuItemId, delta, selectedItem = null) {
+  function updateCartKeyQty(cartKey, menuItemId, delta, selectedItem = null, selectedDrink = null) {
     setCart((prev) => {
       const existing = prev[cartKey];
       const nextQty = Math.max(0, (existing?.quantity || 0) + delta);
@@ -241,6 +265,7 @@ export default function OrderPage() {
           menuItemId,
           selectedMenuItemId: selectedItem ? selectedItem.id : existing?.selectedMenuItemId || null,
           selectedName: selectedItem ? selectedItem.name : existing?.selectedName || null,
+          selectedDrink: selectedDrink || existing?.selectedDrink || null,
           quantity: nextQty,
         };
       }
@@ -250,9 +275,9 @@ export default function OrderPage() {
   }
 
   function handleMenuPlus(item) {
-    if (item.category === 'Menu Paket' && (item.name === 'OBOX 2' || item.name === 'OBOX 3')) {
+    if (item.category === 'Menu Paket') {
       const choices = getPackageChoices(item.name);
-      setVariantModalPkg({ pkgItem: item, choices });
+      setVariantModalPkg({ pkgItem: item, choices, selectedDrink: 'Es Teh Manis' });
       return;
     }
     updateCartKeyQty(String(item.id), item.id, 1);
@@ -293,11 +318,15 @@ export default function OrderPage() {
     setSubmitSuccess('');
 
     if (!activeTabOrder && !tableNumber.trim()) {
-      setSubmitError('Nomor meja wajib diisi sebelum mengirim pesanan.');
+      const msg = 'Nomor meja wajib diisi sebelum mengirim pesanan.';
+      setSubmitError(msg);
+      showToast({ type: 'error', title: 'Validasi Pesanan', message: msg, sound: true });
       return;
     }
     if (cartItems.length === 0) {
-      setSubmitError('Pilih minimal 1 menu terlebih dahulu.');
+      const msg = 'Pilih minimal 1 menu terlebih dahulu.';
+      setSubmitError(msg);
+      showToast({ type: 'error', title: 'Keranjang Kosong', message: msg, sound: true });
       return;
     }
 
@@ -310,6 +339,7 @@ export default function OrderPage() {
         items: cartItems.map((i) => ({
           menu_item_id: i.id,
           selected_menu_item_id: i.selectedMenuItemId || undefined,
+          selected_drink: i.selectedDrink || undefined,
           quantity: i.quantity,
           notes: itemNotes[i.cartKey]?.trim() || null,
         })),
@@ -319,11 +349,12 @@ export default function OrderPage() {
         .map((t) => `${t.station === 'kitchen' ? 'Kitchen' : 'Bar'} #${t.id}`)
         .join(' & ');
 
-      setSubmitSuccess(
-        activeTabOrder
-          ? `Tambahan item untuk Meja ${result.table_number} (Order #${result.daily_number || result.id}) terkirim (${ticketSummary}).`
-          : `Pesanan baru Meja ${result.table_number} (Order #${result.daily_number || result.id}) terkirim (${ticketSummary}).`
-      );
+      const successText = activeTabOrder
+        ? `Tambahan item untuk Meja ${result.table_number} (Order #${result.daily_number || result.id}) terkirim (${ticketSummary}).`
+        : `Pesanan baru Meja ${result.table_number} (Order #${result.daily_number || result.id}) terkirim (${ticketSummary}).`;
+
+      setSubmitSuccess(successText);
+      showToast({ type: 'success', title: 'Pesanan Terkirim', message: successText });
       setCart({});
       setItemNotes({});
       setOpenNoteIds({});
@@ -335,6 +366,7 @@ export default function OrderPage() {
       loadOrderTabs();
     } catch (err) {
       setSubmitError(err.message);
+      showToast({ type: 'error', title: 'Gagal Mengirim Pesanan', message: err.message, sound: true });
     } finally {
       setSubmitting(false);
     }
@@ -351,6 +383,7 @@ export default function OrderPage() {
       await loadOrderTabs();
     } catch (err) {
       setTabError(err.message);
+      showToast({ type: 'error', title: 'Gagal Mengubah Tab', message: err.message, sound: true });
     } finally {
       setUpdatingTabId(null);
     }
@@ -906,7 +939,7 @@ export default function OrderPage() {
         </button>
       </div>
       )}
-      {/* Modal Pilihan Varian untuk OBOX 2 & OBOX 3 */}
+      {/* Modal Pilihan Varian & Minuman untuk Menu Paket */}
       {variantModalPkg && (
         <div
           className="modal-backdrop"
@@ -917,30 +950,71 @@ export default function OrderPage() {
         >
           <div className="modal-box card-elevated" onClick={(e) => e.stopPropagation()}>
             <h2 id="variant-modal-title" style={{ marginTop: 0, fontSize: '1.15rem' }}>
-              Pilih Varian {variantModalPkg.pkgItem.name}
+              Pilih Opsi {variantModalPkg.pkgItem.name}
             </h2>
-            <p style={{ fontSize: '0.86rem', color: 'var(--muted)', marginTop: 0 }}>
-              {variantModalPkg.pkgItem.name === 'OBOX 3'
-                ? 'Pilih 1 Camilan harga Rp 15.000 (+ Es Teh Manis di Bar):'
-                : 'Pilih 1 Nasi Goreng (+ Es Teh Manis di Bar):'}
-            </p>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '0.5rem' }}>
-              {variantModalPkg.choices.map((choice) => (
-                <button
-                  key={choice.id}
-                  type="button"
-                  className="btn btn-secondary"
-                  style={{ justifyContent: 'flex-start', textAlign: 'left' }}
-                  onClick={() => {
-                    const key = `${variantModalPkg.pkgItem.id}:${choice.id}`;
-                    updateCartKeyQty(key, variantModalPkg.pkgItem.id, 1, choice);
-                    setVariantModalPkg(null);
-                  }}
-                >
-                  {choice.name}
-                </button>
-              ))}
+
+            <div style={{ marginBottom: '1rem' }}>
+              <div style={{ fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.4rem' }}>
+                1. Pilih Minuman Teh:
+              </div>
+              <div className="table-chips" style={{ marginBottom: 0 }}>
+                {PACKAGE_DRINKS.map((drink) => (
+                  <button
+                    key={drink}
+                    type="button"
+                    className={`chip ${variantModalPkg.selectedDrink === drink ? 'selected' : ''}`}
+                    onClick={() =>
+                      setVariantModalPkg((prev) => ({ ...prev, selectedDrink: drink }))
+                    }
+                  >
+                    {drink}
+                  </button>
+                ))}
+              </div>
             </div>
+
+            {variantModalPkg.choices.length > 0 ? (
+              <div>
+                <div style={{ fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.4rem' }}>
+                  2. {variantModalPkg.pkgItem.name === 'OBOX 3'
+                    ? 'Pilih Camilan Rp 15.000:'
+                    : 'Pilih Varian Nasi Goreng:'}
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '0.5rem' }}>
+                  {variantModalPkg.choices.map((choice) => (
+                    <button
+                      key={choice.id}
+                      type="button"
+                      className="btn btn-secondary"
+                      style={{ justifyContent: 'flex-start', textAlign: 'left' }}
+                      onClick={() => {
+                        const drink = variantModalPkg.selectedDrink;
+                        const key = `${variantModalPkg.pkgItem.id}:${choice.id}:${drink}`;
+                        updateCartKeyQty(key, variantModalPkg.pkgItem.id, 1, choice, drink);
+                        setVariantModalPkg(null);
+                      }}
+                    >
+                      {choice.name}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ width: '100%' }}
+                onClick={() => {
+                  const drink = variantModalPkg.selectedDrink;
+                  const key = `${variantModalPkg.pkgItem.id}:fixed:${drink}`;
+                  updateCartKeyQty(key, variantModalPkg.pkgItem.id, 1, null, drink);
+                  setVariantModalPkg(null);
+                }}
+              >
+                Tambahkan {variantModalPkg.pkgItem.name} ({variantModalPkg.selectedDrink})
+              </button>
+            )}
+
             <div style={{ textAlign: 'right', marginTop: '1rem' }}>
               <button
                 type="button"

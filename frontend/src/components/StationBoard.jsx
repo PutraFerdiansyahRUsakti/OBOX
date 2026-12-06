@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { fetchTickets, formatTime, updateTicketStatus } from '../api';
 import { createRoomSocket } from '../socket';
+import { useToast } from './ToastProvider';
 
 const STATUS_BADGE = {
   Pending: 'badge-Pending',
@@ -9,6 +10,7 @@ const STATUS_BADGE = {
 };
 
 export default function StationBoard({ station, title, actionCookingLabel }) {
+  const { showToast } = useToast();
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -41,6 +43,12 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
       if (newTicket.station !== station) return;
       setTickets((prev) => {
         if (prev.some((t) => t.id === newTicket.id)) return prev;
+        showToast({
+          type: 'info',
+          title: `Pesanan Baru Masuk (${station === 'kitchen' ? 'Kitchen' : 'Bar'})`,
+          message: `Meja ${newTicket.table_number} - Tiket #${newTicket.id}`,
+          sound: true,
+        });
         return [...prev, newTicket].sort(
           (a, b) => new Date(a.created_at) - new Date(b.created_at) || a.id - b.id
         );
@@ -76,9 +84,12 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
     try {
       const updated = await updateTicketStatus(ticket.id, nextStatus);
       setTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-      setSuccessMsg(`Tiket #${ticket.id} (Meja ${ticket.table_number}) diperbarui ke ${nextStatus}.`);
+      const msg = `Tiket #${ticket.id} (Meja ${ticket.table_number}) diperbarui ke ${nextStatus}.`;
+      setSuccessMsg(msg);
+      showToast({ type: 'success', title: 'Status Diperbarui', message: msg });
     } catch (err) {
       setError(err.message);
+      showToast({ type: 'error', title: 'Gagal Mengubah Status', message: err.message, sound: true });
     } finally {
       setUpdatingId(null);
     }

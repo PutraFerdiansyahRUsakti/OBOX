@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { clearAuthSession, getDefaultRouteForRole, getStoredUser } from './api';
 import Navbar from './components/Navbar';
 import StationBoard from './components/StationBoard';
+import { ToastProvider } from './components/ToastProvider';
 import OrderPage from './pages/OrderPage';
 import DashboardPage from './pages/DashboardPage';
 import LoginPage from './pages/LoginPage';
+import { unlockAudio } from './sound';
 
 function RequireRole({ user, allowedRoles, children }) {
   if (!user) {
@@ -20,14 +22,24 @@ function RequireRole({ user, allowedRoles, children }) {
 export default function App() {
   const [user, setUser] = useState(getStoredUser);
 
+  useEffect(() => {
+    const onFirstInteract = () => {
+      unlockAudio();
+      window.removeEventListener('pointerdown', onFirstInteract);
+    };
+    window.addEventListener('pointerdown', onFirstInteract, { once: true });
+    return () => window.removeEventListener('pointerdown', onFirstInteract);
+  }, []);
+
   function handleLogout() {
     clearAuthSession();
     setUser(null);
   }
 
   return (
-    <BrowserRouter>
-      <Navbar user={user} onLogout={handleLogout} />
+    <ToastProvider>
+      <BrowserRouter>
+        <Navbar user={user} onLogout={handleLogout} />
       <main>
         <Routes>
           <Route
@@ -92,5 +104,6 @@ export default function App() {
         </Routes>
       </main>
     </BrowserRouter>
+    </ToastProvider>
   );
 }

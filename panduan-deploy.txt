@@ -1,0 +1,79 @@
+================================================================
+PANDUAN DEPLOY PRODUKSI — OBOXRESTO&CAFE (TAHAP 5)
+================================================================
+
+1. PUSH PERUBAHAN TERBARU KE GITHUB
+----------------------------------
+Pastikan semua perubahan Tahap 5 sudah masuk ke GitHub repo kamu:
+
+  cd c:\Users\Pongo\kuliah\Oboxsystem\orangebox-kds
+  git add .
+  git commit -m "chore: security hardening, openapi, dan siap deploy"
+  git push
+
+
+2. DEPLOY BACKEND KE RENDER (FREE WEB SERVICE)
+----------------------------------------------
+1. Buka https://dashboard.render.com -> login dengan GitHub.
+2. Klik "New +" -> "Web Service" -> pilih repository GitHub kamu.
+3. Isi pengaturan berikut:
+   - Name            : obox-kds-backend (bebas)
+   - Region          : Singapore (terdekat dari Indonesia)
+   - Branch          : main
+   - Root Directory  : backend
+   - Runtime         : Node
+   - Build Command   : npm install
+   - Start Command   : npm start
+   - Instance Type   : Free
+4. Klik "Advanced" / tab "Environment" lalu tambahkan Environment Variables:
+   - DATABASE_URL          = (salin dari .env.local di laptopmu)
+   - DATABASE_URL_UNPOOLED = (salin dari .env.local di laptopmu)
+   - JWT_SECRET            = (buat string acak panjang, minimal 32 karakter)
+   - CORS_ORIGIN           = * (nanti setelah frontend jadi, ganti dengan URL Cloudflare/Netlify!)
+   - PORT                  = 3000
+5. Klik "Create Web Service" dan tunggu hingga status "Live".
+6. Tes di browser: buka https://<nama-service-kamu>.onrender.com/health
+   Harus muncul: {"status":"ok","database":"connected",...}
+
+
+3. DEPLOY FRONTEND KE CLOUDFLARE PAGES (ATAU NETLIFY)
+-----------------------------------------------------
+--- Opsi A: Cloudflare Pages ---
+1. Buka https://dash.cloudflare.com -> Workers & Pages -> Create -> Pages -> Connect to Git.
+2. Pilih repository GitHub kamu.
+3. Isi Build settings:
+   - Framework preset : Vite (React)
+   - Root directory   : frontend
+   - Build command    : npm run build
+   - Build output dir : dist
+4. Tambahkan Environment Variable:
+   - VITE_API_URL = https://<nama-service-kamu>.onrender.com (TANPA garis miring di akhir!)
+5. Klik "Save and Deploy".
+
+--- Opsi B: Netlify ---
+1. Buka https://app.netlify.com -> Add new site -> Import an existing project -> GitHub.
+2. Isi Build settings:
+   - Base directory    : frontend
+   - Build command     : npm run build
+   - Publish directory : frontend/dist
+3. Tambahkan Environment Variable:
+   - VITE_API_URL = https://<nama-service-kamu>.onrender.com
+4. Klik "Deploy site".
+
+
+4. KUNCI CORS PRODUKSI (WAJIB AGAR AMAN)
+----------------------------------------
+Setelah mendapat URL frontend (misal: https://obox-kds.pages.dev):
+1. Buka dashboard Render -> service backend kamu -> Environment.
+2. Ubah CORS_ORIGIN dari * menjadi URL frontend kamu, contoh:
+   CORS_ORIGIN = https://obox-kds.pages.dev
+3. Simpan (Render akan restart otomatis dalam ~30 detik).
+
+
+5. GANTI PIN/PASSWORD PRODUKSI (OPSIONAL TAPI DISARANKAN)
+---------------------------------------------------------
+Sebelum dipakai demo/operasional, ubah PIN/password default dari laptopmu:
+  $env:SEED_KASIR_PIN="pin_baru_kasir"
+  $env:SEED_KITCHEN_PIN="pin_baru_kitchen"
+  $env:SEED_MANAGER_PIN="password_baru_manager"
+  npm run seed:users

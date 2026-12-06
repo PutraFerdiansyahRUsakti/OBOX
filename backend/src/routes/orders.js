@@ -4,7 +4,12 @@ const { requireRoles } = require('../middleware/auth');
 
 const router = express.Router();
 
-const PACKAGE_DRINK_NAME = 'Teh Manis/Tawar (Ice)';
+const PACKAGE_DRINK_OPTIONS = {
+  'Es Teh Manis': { menuName: 'Teh Manis/Tawar (Ice)', label: 'Es Teh Manis' },
+  'Teh Manis': { menuName: 'Teh Manis/Tawar (Hot)', label: 'Teh Manis (Hangat)' },
+  'Es Teh Tawar': { menuName: 'Teh Manis/Tawar (Ice)', label: 'Es Teh Tawar' },
+  'Teh Tawar': { menuName: 'Teh Manis/Tawar (Hot)', label: 'Teh Tawar (Hangat)' },
+};
 
 const FIXED_PACKAGE_FOOD = {
   'OBOX 1': 'Nasi Chicken Katsu',
@@ -98,6 +103,10 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       item.selected_menu_item_id !== undefined && item.selected_menu_item_id !== null
         ? Number(item.selected_menu_item_id)
         : null,
+    selected_drink:
+      typeof item.selected_drink === 'string' && item.selected_drink.trim()
+        ? item.selected_drink.trim()
+        : 'Es Teh Manis',
     quantity: Number(item.quantity),
     notes:
       typeof item.notes === 'string' && item.notes.trim()
@@ -133,7 +142,7 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       });
     }
 
-    // Jika ada Menu Paket, siapkan komponen makanan & Es Teh Manis untuk dipecah ke Kitchen & Bar
+    // Jika ada Menu Paket, siapkan komponen makanan & varian Teh untuk dipecah ke Kitchen & Bar
     const hasPackage = items.some((i) => foundMenuMap.get(i.menu_item_id)?.category === 'Menu Paket');
     let componentByName = new Map();
     if (hasPackage) {
@@ -141,7 +150,7 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
         `SELECT id, name, category, price, station
          FROM menu_items
          WHERE name = ANY($1::text[])`,
-        [[PACKAGE_DRINK_NAME, ...Object.values(FIXED_PACKAGE_FOOD)]]
+        [['Teh Manis/Tawar (Ice)', 'Teh Manis/Tawar (Hot)', ...Object.values(FIXED_PACKAGE_FOOD)]]
       );
       componentByName = new Map(compRes.rows.map((r) => [r.name, r]));
     }
@@ -161,11 +170,19 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
         continue;
       }
 
-      const drinkInfo = componentByName.get(PACKAGE_DRINK_NAME);
+      const drinkSpec = PACKAGE_DRINK_OPTIONS[item.selected_drink];
+      if (!drinkSpec) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: "Pilihan minuman paket tidak valid. Pilih 'Es Teh Manis', 'Teh Manis', 'Es Teh Tawar', atau 'Teh Tawar'.",
+        });
+      }
+
+      const drinkInfo = componentByName.get(drinkSpec.menuName);
       if (!drinkInfo) {
         await client.query('ROLLBACK');
         return res.status(500).json({
-          error: `Komponen minuman '${PACKAGE_DRINK_NAME}' belum ada di database.`,
+          error: `Komponen minuman '${drinkSpec.menuName}' belum ada di database.`,
         });
       }
 
@@ -214,7 +231,7 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
         menu_item_id: drinkInfo.id,
         quantity: item.quantity,
         unit_price: 0,
-        notes: pkgTag,
+        notes: `${pkgTag} - ${drinkSpec.label}`,
         menuInfo: drinkInfo,
       });
     }

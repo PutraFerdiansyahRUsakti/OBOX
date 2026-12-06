@@ -1,0 +1,194 @@
+openapi: 3.0.3
+info:
+  title: OBoxResto&Cafe Order & Kitchen Display System (KDS) API
+  version: 1.0.0
+  description: API Backend untuk pemesanan kasir/waiter, antrean FIFO Kitchen & Bar, Open/Closed Tab, dan Dashboard Manager OrangeBox Food Corner.
+servers:
+  - url: http://localhost:3000
+    description: Local Development
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+paths:
+  /health:
+    get:
+      summary: Health check server & koneksi Neon Postgres
+      responses:
+        '200':
+          description: Server dan database terhubung
+  /api/auth/login:
+    post:
+      summary: Login pengguna berdasarkan username dan PIN/password
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, example: kasir }
+                password: { type: string, example: '1234' }
+      responses:
+        '200':
+          description: Login berhasil, mengembalikan JWT token dan profil user
+        '401':
+          description: Username atau password salah
+        '429':
+          description: Terlalu banyak percobaan login
+  /api/auth/me:
+    get:
+      summary: Profil pengguna yang sedang login
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Data user dari token JWT
+  /api/menu:
+    get:
+      summary: Mengambil daftar menu (mendukung filter station dan category)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: station
+          schema: { type: string, enum: [kitchen, bar] }
+        - in: query
+          name: category
+          schema: { type: string }
+      responses:
+        '200':
+          description: Daftar menu
+  /api/menu/{id}/photo:
+    patch:
+      summary: Unggah atau hapus foto menu (khusus manager)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                image_url: { type: string, nullable: true }
+      responses:
+        '200':
+          description: Foto menu diperbarui
+        '403':
+          description: Hanya manager yang diizinkan
+  /api/orders:
+    get:
+      summary: Daftar pesanan (FIFO) beserta tiket & total tagihan
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: tab_status
+          schema: { type: string, enum: [open, closed] }
+      responses:
+        '200':
+          description: Daftar pesanan
+    post:
+      summary: Membuat pesanan baru atau menambah item ke Open Tab yang ada
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [items]
+              properties:
+                order_id: { type: integer, nullable: true }
+                table_number: { type: string, example: '5' }
+                customer_name: { type: string, nullable: true, example: Budi }
+                items:
+                  type: array
+                  items:
+                    type: object
+                    required: [menu_item_id, quantity]
+                    properties:
+                      menu_item_id: { type: integer }
+                      selected_menu_item_id: { type: integer, nullable: true }
+                      selected_drink: { type: string, enum: [Es Teh Manis, Teh Manis, Es Teh Tawar, Teh Tawar] }
+                      quantity: { type: integer, minimum: 1 }
+                      notes: { type: string, nullable: true }
+      responses:
+        '201':
+          description: Pesanan dan tiket stasiun berhasil dibuat
+        '400':
+          description: Validasi input gagal
+  /api/orders/stats:
+    get:
+      summary: Rekap penghasilan kotor (Closed Tab) & top 5 menu bulan ini (khusus manager)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Data ringkasan penjualan
+  /api/orders/{id}/tab:
+    patch:
+      summary: Mengubah status tab pesanan (open / closed)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tab_status]
+              properties:
+                tab_status: { type: string, enum: [open, closed] }
+      responses:
+        '200':
+          description: Status tab diperbarui
+  /api/tickets:
+    get:
+      summary: Daftar tiket antrean FIFO per stasiun
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: query
+          name: station
+          schema: { type: string, enum: [kitchen, bar] }
+      responses:
+        '200':
+          description: Daftar tiket
+  /api/tickets/{id}/status:
+    patch:
+      summary: Memajukan status tiket satu langkah (Pending -> Cooking -> Ready to Serve)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [Pending, Cooking, Ready to Serve] }
+      responses:
+        '200':
+          description: Status tiket diperbarui
+        '400':
+          description: Transisi status tidak valid
+  /api/estimate:
+    post:
+      summary: Stub estimasi waktu penyiapan pesanan (akan dihubungkan ke layanan AI)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Estimasi menit sementara

@@ -2,6 +2,7 @@ require('./env');
 const http = require('http');
 const express = require('express');
 const cors = require('cors');
+const helmet = require('helmet');
 const { Server } = require('socket.io');
 const pool = require('./db');
 const { authenticate, requireRoles, verifyToken } = require('./middleware/auth');
@@ -12,14 +13,25 @@ const ticketsRouter = require('./routes/tickets');
 const estimateRouter = require('./routes/estimate');
 
 const app = express();
+app.set('trust proxy', 1);
+
 const server = http.createServer(app);
 const PORT = process.env.PORT || 3000;
 
-const allowedOrigin = process.env.CORS_ORIGIN || '*';
+const rawOrigins = process.env.CORS_ORIGIN || '*';
+const allowedOrigins = rawOrigins
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean);
+
+const corsOriginOption =
+  allowedOrigins.length === 0 || allowedOrigins.includes('*')
+    ? '*'
+    : allowedOrigins;
 
 const io = new Server(server, {
   cors: {
-    origin: allowedOrigin,
+    origin: corsOriginOption,
     methods: ['GET', 'POST', 'PATCH'],
   },
 });
@@ -59,7 +71,8 @@ io.on('connection', (socket) => {
 
 app.set('io', io);
 
-app.use(cors({ origin: allowedOrigin }));
+app.use(helmet());
+app.use(cors({ origin: corsOriginOption }));
 app.use(express.json({ limit: '1mb' }));
 
 // Endpoint health check (publik)
