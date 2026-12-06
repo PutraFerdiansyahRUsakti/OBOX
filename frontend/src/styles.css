@@ -27,12 +27,14 @@
   box-sizing: border-box;
 }
 
+html,
 body {
   margin: 0;
   font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   background: var(--bg);
   color: var(--text);
   line-height: 1.5;
+  overflow-x: hidden;
 }
 
 .mono-num {
@@ -242,6 +244,8 @@ button:disabled {
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 1rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .card-elevated {
@@ -516,9 +520,16 @@ button:disabled {
   display: none;
 }
 
+.grid-order > *,
+.grid-tickets > *,
+.grid-stats > *,
+.menu-grid > * {
+  min-width: 0;
+}
+
 @media (max-width: 900px) {
   .grid-order {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .order-cart-sticky {
     position: static;
@@ -620,6 +631,7 @@ button:disabled {
   .category-scroll {
     flex-wrap: nowrap;
     overflow-x: auto;
+    max-width: 100%;
     padding-bottom: 0.25rem;
     -webkit-overflow-scrolling: touch;
   }
