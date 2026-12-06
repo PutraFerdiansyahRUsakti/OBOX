@@ -463,6 +463,116 @@ router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next
 });
 
 /**
+ * DELETE /api/orders/:orderId/items/:itemId
+ * Membatalkan 1 item (atau mengurangi quantity sesuai ?qty=N) pada Open Tab.
+ * Jika item terakhir pada tiket terhapus, tiket ikut dihapus.
+ * Jika seluruh item pada tab habis, tab otomatis berstatus 'cancelled'.
+ */
+router.delete('/:orderId/items/:itemId', requireRoles('kasir', 'manager'), async (req, res, next) => {
+  const orderId = Number(req.params.orderId);
+  const itemId = Number(req.params.itemId);
+  if (!Number.isInteger(orderId) || orderId <= 0 || !Number.isInteger(itemId) || itemId <= 0) {
+    return res.status(400).json({ error: 'ID pesanan atau item tidak valid.' });
+  }
+
+  const rawQty = req.query.qty !== undefined ? Number(req.query.qty) : 1;
+  if (!Number.isInteger(rawQty) || rawQty <= 0) {
+    return res.status(400).json({ error: 'Jumlah pembatalan harus bilangan bulat positif.' });
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+
+    const itemRes = await client.query(
+      `SELECT oi.id, oi.order_id, oi.ticket_id, oi.quantity, o.tab_status, m.name AS item_name, t.station
+       FROM order_items oi
+       JOIN orders o ON o.id = oi.order_id
+       JOIN order_tickets t ON t.id = oi.ticket_id
+       JOIN menu_items m ON m.id = oi.menu_item_id
+       WHERE oi.id = $1 AND oi.order_id = $2
+       FOR UPDATE OF oi`,
+      [itemId, orderId]
+    );
+
+    if (itemRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'Item pesanan tidak ditemukan.' });
+    }
+
+    const item = itemRes.rows[0];
+    if (item.tab_status !== 'open') {
+      await client.query('ROLLBACK');
+      return res.status(400).json({ error: 'Hanya item pada Open Tab yang dapat dibatalkan.' });
+    }
+
+    let remainingQuantity = 0;
+    let deletedItem = false;
+    if (rawQty >= item.quantity) {
+      await client.query('DELETE FROM order_items WHERE id = $1', [item.id]);
+      deletedItem = true;
+    } else {
+      remainingQuantity = item.quantity - rawQty;
+      await client.query('UPDATE order_items SET quantity = $1 WHERE id = $2', [remainingQuantity, item.id]);
+    }
+
+    const ticketCountRes = await client.query(
+      'SELECT COUNT(*)::int AS cnt FROM order_items WHERE ticket_id = $1',
+      [item.ticket_id]
+    );
+    let ticketDeleted = false;
+    if (ticketCountRes.rows[0].cnt === 0) {
+      await client.query('DELETE FROM order_tickets WHERE id = $1', [item.ticket_id]);
+      ticketDeleted = true;
+    }
+
+    const orderCountRes = await client.query(
+      'SELECT COUNT(*)::int AS cnt FROM order_items WHERE order_id = $1',
+      [orderId]
+    );
+    let orderCancelled = false;
+    if (orderCountRes.rows[0].cnt === 0) {
+      await client.query(
+        `UPDATE orders
+         SET tab_status = 'cancelled',
+             closed_at = NOW()
+         WHERE id = $1`,
+        [orderId]
+      );
+      orderCancelled = true;
+    }
+
+    await client.query('COMMIT');
+
+    const io = req.app.get('io');
+    if (io) {
+      io.to('waiter').to(item.station).to('dashboard').emit('order:updated', { id: orderId });
+      if (orderCancelled) {
+        io.to('waiter').to('kitchen').to('bar').to('dashboard').emit('order:tab_updated', {
+          id: orderId,
+          tab_status: 'cancelled',
+        });
+      }
+    }
+
+    return res.json({
+      order_id: orderId,
+      item_id: itemId,
+      item_name: item.item_name,
+      deleted_item: deletedItem,
+      remaining_quantity: remainingQuantity,
+      ticket_deleted: ticketDeleted,
+      order_cancelled: orderCancelled,
+    });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    return next(err);
+  } finally {
+    client.release();
+  }
+});
+
+/**
  * GET /api/orders
  * Mengambil seluruh pesanan beserta tiket dan item-nya, diurutkan FIFO (created_at ASC).
  * Mendukung filter opsional ?tab_status=open|closed|cancelled.

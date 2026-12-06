@@ -96,6 +96,12 @@ export function updateOrderTabStatus(orderId, tabStatus) {
   });
 }
 
+export function cancelOrderItem(orderId, itemId, qty = 1) {
+  return request(`/api/orders/${orderId}/items/${itemId}?qty=${encodeURIComponent(qty)}`, {
+    method: 'DELETE',
+  });
+}
+
 export function createOrder(payload) {
   return request('/api/orders', {
     method: 'POST',

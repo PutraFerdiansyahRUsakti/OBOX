@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  cancelOrderItem,
   createOrder,
   estimateOrderTime,
   fetchMenu,
@@ -48,6 +49,7 @@ export default function OrderPage() {
   const [tabFilter, setTabFilter] = useState('open'); // 'open' | 'closed'
   const [activeTabOrder, setActiveTabOrder] = useState(null); // jika sedang menambah ke Open Tab
   const [updatingTabId, setUpdatingTabId] = useState(null);
+  const [cancellingItemId, setCancellingItemId] = useState(null);
   const [tabError, setTabError] = useState('');
   const [variantModalPkg, setVariantModalPkg] = useState(null); // { pkgItem, choices, selectedDrink }
 
@@ -402,6 +404,39 @@ export default function OrderPage() {
       showToast({ type: 'error', title: 'Gagal Mengubah Tab', message: err.message, sound: true });
     } finally {
       setUpdatingTabId(null);
+    }
+  }
+
+  async function handleCancelItem(order, item) {
+    const cancelQty = 1;
+    const promptText =
+      item.quantity > 1
+        ? `Batalkan 1 porsi "${item.name}" dari Meja ${order.table_number} (sisa jadi ${item.quantity - 1})?`
+        : `Batalkan "${item.name}" dari Meja ${order.table_number}?`;
+    if (!window.confirm(promptText)) {
+      return;
+    }
+
+    setCancellingItemId(item.id);
+    setTabError('');
+    try {
+      const res = await cancelOrderItem(order.id, item.id, cancelQty);
+      const msg = res.order_cancelled
+        ? `"${item.name}" dibatalkan. Semua item kosong sehingga Tab Meja ${order.table_number} ikut dibatalkan.`
+        : res.deleted_item
+        ? `Item "${item.name}" pada Meja ${order.table_number} dibatalkan.`
+        : `1x "${item.name}" dibatalkan (sisa ${res.remaining_quantity}x).`;
+      showToast({ type: 'info', title: 'Item Dibatalkan', message: msg });
+      if (res.order_cancelled && activeTabOrder?.id === order.id) {
+        setActiveTabOrder(null);
+      }
+      await loadOrderTabs();
+      await loadReadyKitchenTickets();
+    } catch (err) {
+      setTabError(err.message);
+      showToast({ type: 'error', title: 'Gagal Membatalkan Item', message: err.message, sound: true });
+    } finally {
+      setCancellingItemId(null);
     }
   }
 
@@ -892,10 +927,29 @@ export default function OrderPage() {
                           </span>
                           <span style={{ fontWeight: 600, color: 'var(--muted)' }}>{t.status}</span>
                         </div>
-                        <ul style={{ margin: 0, paddingLeft: '1.1rem' }}>
+                        <ul style={{ margin: 0, paddingLeft: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
                           {(t.items || []).map((it) => (
-                            <li key={it.id}>
-                              {it.name} x{it.quantity}
+                            <li key={it.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
+                              <span>
+                                {it.name} x{it.quantity}
+                                {it.notes && (
+                                  <span style={{ display: 'block', fontSize: '0.76rem', color: 'var(--muted)' }}>
+                                    Catatan: {it.notes}
+                                  </span>
+                                )}
+                              </span>
+                              {order.tab_status === 'open' && (
+                                <button
+                                  type="button"
+                                  className="btn btn-danger btn-compact"
+                                  style={{ padding: '0.18rem 0.45rem', fontSize: '0.74rem', minHeight: 'unset' }}
+                                  disabled={cancellingItemId === it.id || updatingTabId === order.id}
+                                  onClick={() => handleCancelItem(order, it)}
+                                  title={it.quantity > 1 ? 'Kurangi / batalkan 1 porsi' : 'Batalkan item ini'}
+                                >
+                                  {cancellingItemId === it.id ? '...' : it.quantity > 1 ? 'Batal 1' : 'Batal'}
+                                </button>
+                              )}
                             </li>
                           ))}
                         </ul>
