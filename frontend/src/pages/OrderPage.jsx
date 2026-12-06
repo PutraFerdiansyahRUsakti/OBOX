@@ -7,6 +7,8 @@ import {
   fetchTickets,
   formatRupiah,
   formatTime,
+  markAllTicketsServed,
+  markTicketServed,
   updateOrderTabStatus,
 } from '../api';
 import { createRoomSocket } from '../socket';
@@ -14,25 +16,6 @@ import { useToast } from '../components/ToastProvider';
 
 const QUICK_TABLES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Takeaway'];
 const PACKAGE_DRINKS = ['Es Teh Manis', 'Teh Manis', 'Es Teh Tawar', 'Teh Tawar'];
-const DISMISSED_KEY = 'orangebox_dismissed_ready_tickets';
-
-function loadDismissedIds() {
-  try {
-    const raw = localStorage.getItem(DISMISSED_KEY);
-    return new Set(raw ? JSON.parse(raw) : []);
-  } catch {
-    return new Set();
-  }
-}
-
-function saveDismissedIds(idSet) {
-  try {
-    // Simpan maksimal 100 ID terakhir agar localStorage tetap ringan
-    localStorage.setItem(DISMISSED_KEY, JSON.stringify([...idSet].slice(-100)));
-  } catch {
-    // Abaikan jika storage penuh
-  }
-}
 
 export default function OrderPage() {
   const { showToast } = useToast();
@@ -56,7 +39,6 @@ export default function OrderPage() {
   const [estimating, setEstimating] = useState(false);
 
   const [readyKitchenTickets, setReadyKitchenTickets] = useState([]);
-  const [dismissedIds, setDismissedIds] = useState(loadDismissedIds);
   const [socketConnected, setSocketConnected] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
 
@@ -84,7 +66,9 @@ export default function OrderPage() {
     try {
       const tickets = await fetchTickets();
       setReadyKitchenTickets(
-        tickets.filter((t) => t.status === 'Ready to Serve' && t.tab_status !== 'closed')
+        tickets.filter(
+          (t) => t.status === 'Ready to Serve' && t.tab_status !== 'closed' && !t.served_at
+        )
       );
     } catch {
       // Abaikan sementara jika gagal muat notif awal
@@ -130,9 +114,13 @@ export default function OrderPage() {
       loadOrderTabs();
     }
 
-    // Tampilkan notifikasi Ready to Serve dari Kitchen maupun Bar
+    // Tampilkan notifikasi Ready to Serve dari Kitchen maupun Bar (selama belum served_at)
     socket.on('ticket:updated', (ticket) => {
       loadOrderTabs();
+      if (ticket.served_at) {
+        setReadyKitchenTickets((prev) => prev.filter((t) => t.id !== ticket.id));
+        return;
+      }
       if (ticket.status !== 'Ready to Serve') {
         return;
       }
@@ -174,27 +162,26 @@ export default function OrderPage() {
     };
   }, [loadReadyKitchenTickets, loadOrderTabs]);
 
-  const visibleReadyAlerts = useMemo(
-    () => readyKitchenTickets.filter((t) => !dismissedIds.has(`${t.id}:${t.created_at}`)),
-    [readyKitchenTickets, dismissedIds]
-  );
+  const visibleReadyAlerts = readyKitchenTickets;
 
-  function dismissTicket(ticket) {
-    setDismissedIds((prev) => {
-      const next = new Set(prev);
-      next.add(`${ticket.id}:${ticket.created_at}`);
-      saveDismissedIds(next);
-      return next;
-    });
+  async function dismissTicket(ticket) {
+    setReadyKitchenTickets((prev) => prev.filter((t) => t.id !== ticket.id));
+    try {
+      await markTicketServed(ticket.id);
+    } catch (err) {
+      showToast({ type: 'error', title: 'Gagal Memperbarui', message: err.message, sound: true });
+      loadReadyKitchenTickets();
+    }
   }
 
-  function dismissAllTickets() {
-    setDismissedIds((prev) => {
-      const next = new Set(prev);
-      visibleReadyAlerts.forEach((t) => next.add(`${t.id}:${t.created_at}`));
-      saveDismissedIds(next);
-      return next;
-    });
+  async function dismissAllTickets() {
+    setReadyKitchenTickets([]);
+    try {
+      await markAllTicketsServed();
+    } catch (err) {
+      showToast({ type: 'error', title: 'Gagal Memperbarui', message: err.message, sound: true });
+      loadReadyKitchenTickets();
+    }
   }
 
   const categories = useMemo(() => {

@@ -1,5 +1,6 @@
 const express = require('express');
 const pool = require('../db');
+const { requireRoles } = require('../middleware/auth');
 
 const router = express.Router();
 
@@ -25,6 +26,7 @@ async function getTicketById(ticketId) {
        o.estimated_minutes,
        t.station,
        t.status,
+       t.served_at,
        t.created_at,
        COALESCE(
          json_agg(
@@ -84,6 +86,7 @@ router.get('/', async (req, res, next) => {
          o.estimated_minutes,
          t.station,
          t.status,
+         t.served_at,
          t.created_at,
          COALESCE(
            json_agg(
@@ -176,6 +179,61 @@ router.patch('/:id/status', async (req, res, next) => {
 
     const updatedTicket = await getTicketById(ticketId);
 
+    const io = req.app.get('io');
+    if (io && updatedTicket) {
+      io.to('waiter')
+        .to(updatedTicket.station)
+        .to('dashboard')
+        .emit('ticket:updated', updatedTicket);
+    }
+
+    return res.json(updatedTicket);
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * PATCH /api/tickets/serve-all
+ * Menandai semua tiket Ready to Serve sebagai sudah diantar (sinkron antar perangkat).
+ */
+router.patch('/serve-all', requireRoles('kasir', 'manager'), async (req, res, next) => {
+  try {
+    await pool.query(
+      `UPDATE order_tickets
+       SET served_at = NOW()
+       WHERE status = 'Ready to Serve' AND served_at IS NULL`
+    );
+    return res.json({ ok: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+/**
+ * PATCH /api/tickets/:id/serve
+ * Menandai satu tiket Ready to Serve sebagai sudah diantar (sinkron antar perangkat).
+ */
+router.patch('/:id/serve', requireRoles('kasir', 'manager'), async (req, res, next) => {
+  const ticketId = Number(req.params.id);
+  if (!Number.isInteger(ticketId) || ticketId <= 0) {
+    return res.status(400).json({ error: 'ID tiket tidak valid.' });
+  }
+
+  try {
+    const result = await pool.query(
+      `UPDATE order_tickets
+       SET served_at = NOW()
+       WHERE id = $1
+       RETURNING id`,
+      [ticketId]
+    );
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+    }
+
+    const updatedTicket = await getTicketById(ticketId);
     const io = req.app.get('io');
     if (io && updatedTicket) {
       io.to('waiter')

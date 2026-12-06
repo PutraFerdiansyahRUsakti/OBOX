@@ -110,6 +110,18 @@ export function updateTicketStatus(ticketId, status) {
   });
 }
 
+export function markTicketServed(ticketId) {
+  return request(`/api/tickets/${ticketId}/serve`, {
+    method: 'PATCH',
+  });
+}
+
+export function markAllTicketsServed() {
+  return request('/api/tickets/serve-all', {
+    method: 'PATCH',
+  });
+}
+
 export function estimateOrderTime(items) {
   return request('/api/estimate', {
     method: 'POST',

@@ -35,8 +35,11 @@ CREATE TABLE IF NOT EXISTS order_tickets (
     station VARCHAR(20) NOT NULL CHECK (station IN ('kitchen', 'bar')),
     status VARCHAR(20) NOT NULL DEFAULT 'Pending'
         CHECK (status IN ('Pending', 'Cooking', 'Ready to Serve')),
+    served_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE order_tickets ADD COLUMN IF NOT EXISTS served_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS order_items (
     id SERIAL PRIMARY KEY,
