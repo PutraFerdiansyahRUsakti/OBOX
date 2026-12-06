@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fetchTickets, formatTime, updateTicketStatus } from '../api';
 import { createRoomSocket } from '../socket';
 import { useToast } from './ToastProvider';
@@ -18,10 +18,26 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
   const [updatingId, setUpdatingId] = useState(null);
   const [filter, setFilter] = useState('active'); // 'active' | 'all' | 'Pending' | 'Cooking' | 'Ready to Serve'
   const [connected, setConnected] = useState(false);
+  const knownTicketIdsRef = useRef(null);
 
   const loadTickets = useCallback(async () => {
     try {
       const data = await fetchTickets(station);
+      if (knownTicketIdsRef.current === null) {
+        knownTicketIdsRef.current = new Set(data.map((t) => t.id));
+      } else {
+        const newlyArrived = data.filter((t) => !knownTicketIdsRef.current.has(t.id));
+        if (newlyArrived.length > 0) {
+          newlyArrived.forEach((t) => knownTicketIdsRef.current.add(t.id));
+          const first = newlyArrived[0];
+          showToast({
+            type: 'info',
+            title: `Pesanan Baru Masuk (${station === 'kitchen' ? 'Kitchen' : 'Bar'})`,
+            message: `Meja ${first.table_number} - Tiket #${first.id}`,
+            sound: true,
+          });
+        }
+      }
       setTickets(data);
       setError('');
     } catch (err) {
@@ -29,7 +45,7 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
     } finally {
       setLoading(false);
     }
-  }, [station]);
+  }, [station, showToast]);
 
   useEffect(() => {
     setLoading(true);
@@ -41,6 +57,9 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
 
     socket.on('ticket:new', (newTicket) => {
       if (newTicket.station !== station) return;
+      if (knownTicketIdsRef.current) {
+        knownTicketIdsRef.current.add(newTicket.id);
+      }
       setTickets((prev) => {
         if (prev.some((t) => t.id === newTicket.id)) return prev;
         showToast({

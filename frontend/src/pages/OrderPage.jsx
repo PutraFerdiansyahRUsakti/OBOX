@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createOrder,
   estimateOrderTime,
@@ -41,6 +41,7 @@ export default function OrderPage() {
   const [readyKitchenTickets, setReadyKitchenTickets] = useState([]);
   const [socketConnected, setSocketConnected] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const knownReadyIdsRef = useRef(null);
 
   const [ordersTabList, setOrdersTabList] = useState([]);
   const [activeView, setActiveView] = useState('order'); // 'order' | 'tabs'
@@ -65,15 +66,29 @@ export default function OrderPage() {
   const loadReadyKitchenTickets = useCallback(async () => {
     try {
       const tickets = await fetchTickets();
-      setReadyKitchenTickets(
-        tickets.filter(
-          (t) => t.status === 'Ready to Serve' && t.tab_status !== 'closed' && !t.served_at
-        )
+      const ready = tickets.filter(
+        (t) => t.status === 'Ready to Serve' && t.tab_status !== 'closed' && t.tab_status !== 'cancelled' && !t.served_at
       );
+      if (knownReadyIdsRef.current === null) {
+        knownReadyIdsRef.current = new Set(ready.map((t) => t.id));
+      } else {
+        const newlyReady = ready.filter((t) => !knownReadyIdsRef.current.has(t.id));
+        if (newlyReady.length > 0) {
+          newlyReady.forEach((t) => knownReadyIdsRef.current.add(t.id));
+          const first = newlyReady[0];
+          showToast({
+            type: 'success',
+            title: `Siap Antar (${first.station === 'kitchen' ? 'Kitchen' : 'Bar'})`,
+            message: `Meja ${first.table_number} - Tiket #${first.id} siap diantar.`,
+            sound: true,
+          });
+        }
+      }
+      setReadyKitchenTickets(ready);
     } catch {
       // Abaikan sementara jika gagal muat notif awal
     }
-  }, []);
+  }, [showToast]);
 
   const loadOrderTabs = useCallback(async () => {
     try {

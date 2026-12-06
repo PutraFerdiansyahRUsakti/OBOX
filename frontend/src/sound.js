@@ -58,11 +58,18 @@ export function playOrderChime() {
   if (!isSoundEnabled()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
-  try {
-    playTone(ctx, 880, 0, 0.16, 'triangle', 0.22);
-    playTone(ctx, 1174.66, 0.14, 0.26, 'triangle', 0.22);
-  } catch {
-    // Abaikan jika browser memblokir audio sebelum interaksi
+  const trigger = () => {
+    try {
+      playTone(ctx, 880, 0, 0.16, 'triangle', 0.25);
+      playTone(ctx, 1174.66, 0.14, 0.26, 'triangle', 0.25);
+    } catch {
+      // Abaikan
+    }
+  };
+  if (ctx.state === 'suspended') {
+    ctx.resume().then(trigger).catch(() => {});
+  } else {
+    trigger();
   }
 }
 
@@ -73,9 +80,16 @@ export function playErrorTone() {
   if (!isSoundEnabled()) return;
   const ctx = getAudioContext();
   if (!ctx) return;
-  try {
-    playTone(ctx, 260, 0, 0.15, 'sine', 0.14);
-  } catch {
-    // Abaikan
+  const trigger = () => {
+    try {
+      playTone(ctx, 260, 0, 0.15, 'sine', 0.16);
+    } catch {
+      // Abaikan
+    }
+  };
+  if (ctx.state === 'suspended') {
+    ctx.resume().then(trigger).catch(() => {});
+  } else {
+    trigger();
   }
 }
