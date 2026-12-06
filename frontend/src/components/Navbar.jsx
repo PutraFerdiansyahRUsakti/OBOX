@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { isSoundEnabled, playOrderChime, setSoundEnabled, unlockAudio } from '../sound';
+import {
+  isAudioUnlocked,
+  isSoundEnabled,
+  onAudioUnlockChange,
+  playOrderChime,
+  setSoundEnabled,
+  unlockAudio,
+} from '../sound';
 
 const NAV_ITEMS = [
   { to: '/order', label: 'Order (Waiter/Kasir)', roles: ['kasir', 'manager'] },
@@ -12,12 +19,22 @@ const NAV_ITEMS = [
 export default function Navbar({ user, onLogout }) {
   const [showGuide, setShowGuide] = useState(false);
   const [soundOn, setSoundOn] = useState(isSoundEnabled);
+  const [unlocked, setUnlocked] = useState(isAudioUnlocked);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const visibleLinks = user
     ? NAV_ITEMS.filter((item) => item.roles.includes(user.role))
     : [];
 
+  useEffect(() => {
+    return onAudioUnlockChange(setUnlocked);
+  }, []);
+
   function handleToggleSound() {
+    if (soundOn && !unlocked) {
+      unlockAudio();
+      playOrderChime();
+      return;
+    }
     const next = !soundOn;
     setSoundEnabled(next);
     setSoundOn(next);
@@ -83,11 +100,11 @@ export default function Navbar({ user, onLogout }) {
             {user && (
               <button
                 type="button"
-                className="btn btn-secondary btn-compact"
+                className={`btn btn-compact ${soundOn && !unlocked ? 'btn-primary' : 'btn-secondary'}`}
                 onClick={handleToggleSound}
                 title="Aktifkan atau matikan suara notifikasi"
               >
-                {soundOn ? 'Suara: Aktif' : 'Suara: Mati'}
+                {!soundOn ? 'Suara: Mati' : unlocked ? 'Suara: Aktif' : 'Aktifkan Suara'}
               </button>
             )}
             <button

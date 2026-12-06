@@ -1,5 +1,26 @@
 const SOUND_PREF_KEY = 'orangebox_sound_enabled';
 let sharedAudioCtx = null;
+let audioUnlocked = false;
+const unlockListeners = new Set();
+
+function notifyUnlockListeners() {
+  unlockListeners.forEach((cb) => {
+    try {
+      cb(audioUnlocked);
+    } catch {
+      // Abaikan
+    }
+  });
+}
+
+export function onAudioUnlockChange(cb) {
+  unlockListeners.add(cb);
+  return () => unlockListeners.delete(cb);
+}
+
+export function isAudioUnlocked() {
+  return audioUnlocked;
+}
 
 export function isSoundEnabled() {
   try {
@@ -25,14 +46,29 @@ function getAudioContext() {
   if (!sharedAudioCtx) {
     sharedAudioCtx = new Ctx();
   }
-  if (sharedAudioCtx.state === 'suspended') {
-    sharedAudioCtx.resume().catch(() => {});
+  if (sharedAudioCtx.state === 'running' && !audioUnlocked) {
+    audioUnlocked = true;
+    notifyUnlockListeners();
   }
   return sharedAudioCtx;
 }
 
 export function unlockAudio() {
-  getAudioContext();
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  if (ctx.state === 'running') {
+    if (!audioUnlocked) {
+      audioUnlocked = true;
+      notifyUnlockListeners();
+    }
+    return;
+  }
+  ctx.resume()
+    .then(() => {
+      audioUnlocked = ctx.state === 'running';
+      notifyUnlockListeners();
+    })
+    .catch(() => {});
 }
 
 function playTone(ctx, freq, startOffset, duration, type = 'sine', volume = 0.18) {
@@ -60,8 +96,8 @@ export function playOrderChime() {
   if (!ctx) return;
   const trigger = () => {
     try {
-      playTone(ctx, 880, 0, 0.16, 'triangle', 0.25);
-      playTone(ctx, 1174.66, 0.14, 0.26, 'triangle', 0.25);
+      playTone(ctx, 880, 0, 0.18, 'triangle', 0.35);
+      playTone(ctx, 1174.66, 0.14, 0.3, 'triangle', 0.35);
     } catch {
       // Abaikan
     }
