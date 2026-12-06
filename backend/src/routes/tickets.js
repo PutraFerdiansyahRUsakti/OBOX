@@ -69,11 +69,12 @@ router.get('/', async (req, res, next) => {
     }
 
     const params = [];
-    let whereClause = '';
+    const conditions = ["o.tab_status <> 'cancelled'"];
     if (station) {
       params.push(station);
-      whereClause = 'WHERE t.station = $1';
+      conditions.push(`t.station = $${params.length}`);
     }
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
     const result = await pool.query(
       `SELECT

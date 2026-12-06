@@ -62,6 +62,12 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
       );
     });
 
+    socket.on('order:tab_updated', (updatedOrder) => {
+      if (updatedOrder?.tab_status === 'cancelled') {
+        loadTickets();
+      }
+    });
+
     // Fallback polling setiap 3 detik jika koneksi real-time tidak aktif (misal di Vercel)
     const interval = setInterval(() => {
       if (!socket.connected) {

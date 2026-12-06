@@ -12,6 +12,7 @@ const NAV_ITEMS = [
 export default function Navbar({ user, onLogout }) {
   const [showGuide, setShowGuide] = useState(false);
   const [soundOn, setSoundOn] = useState(isSoundEnabled);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const visibleLinks = user
     ? NAV_ITEMS.filter((item) => item.roles.includes(user.role))
     : [];
@@ -40,55 +41,83 @@ export default function Navbar({ user, onLogout }) {
   return (
     <>
       <header className="navbar">
-        <div className="brand">
-          <img
-            src="/logo-orangebox.png"
-            alt="Logo OrangeBox Food Corner"
-            width="40"
-            height="31"
-            className="brand-logo"
-          />
-          <span>OBoxResto&amp;Cafe</span>
+        <div className="navbar-top">
+          <div className="brand">
+            <img
+              src="/logo-orangebox.png"
+              alt="Logo OrangeBox Food Corner"
+              width="40"
+              height="31"
+              className="brand-logo"
+            />
+            <span>OBoxResto&amp;Cafe</span>
+          </div>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-compact mobile-nav-toggle"
+            aria-expanded={mobileMenuOpen}
+            onClick={() => setMobileMenuOpen((prev) => !prev)}
+          >
+            {mobileMenuOpen ? 'Tutup' : 'Menu'}
+          </button>
         </div>
 
-        {user && (
-          <nav className="nav-links" aria-label="Navigasi utama">
-            {visibleLinks.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
-              >
-                {item.label}
-              </NavLink>
-            ))}
-          </nav>
-        )}
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+        <div className={`navbar-collapse ${mobileMenuOpen ? 'open' : ''}`}>
           {user && (
+            <nav className="nav-links" aria-label="Navigasi utama">
+              {visibleLinks.map((item) => (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}
+                >
+                  {item.label}
+                </NavLink>
+              ))}
+            </nav>
+          )}
+
+          <div className="navbar-actions">
+            {user && (
+              <button
+                type="button"
+                className="btn btn-secondary btn-compact"
+                onClick={handleToggleSound}
+                title="Aktifkan atau matikan suara notifikasi"
+              >
+                {soundOn ? 'Suara: Aktif' : 'Suara: Mati'}
+              </button>
+            )}
             <button
               type="button"
-              className={`btn btn-compact ${soundOn ? 'btn-secondary' : 'btn-secondary'}`}
-              onClick={handleToggleSound}
-              title="Aktifkan atau matikan suara notifikasi"
+              className="btn btn-secondary btn-compact"
+              onClick={() => {
+                setShowGuide(true);
+                setMobileMenuOpen(false);
+              }}
             >
-              {soundOn ? 'Suara: Aktif' : 'Suara: Mati'}
+              Panduan
             </button>
-          )}
-          <button type="button" className="btn btn-secondary" onClick={() => setShowGuide(true)}>
-            Panduan Singkat
-          </button>
-          {user && (
-            <>
-              <span style={{ fontSize: '0.84rem', color: 'var(--muted)', fontWeight: 600 }}>
-                {user.display_name} ({user.role})
-              </span>
-              <button type="button" className="btn btn-secondary" onClick={onLogout}>
-                Keluar
-              </button>
-            </>
-          )}
+            {user && (
+              <>
+                <span style={{ fontSize: '0.82rem', color: 'var(--muted)', fontWeight: 600 }}>
+                  {user.display_name}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-compact"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onLogout();
+                  }}
+                >
+                  Keluar
+                </button>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
@@ -109,13 +138,13 @@ export default function Navbar({ user, onLogout }) {
                 <strong>Waiter / Kasir (/order &amp; /bar):</strong> Pilih nomor meja, isi nama pelanggan (opsional), pilih menu beserta catatan khusus bila ada, lalu klik <strong>Kirim Pesanan</strong>. Minuman dan Roti Bakar ditangani di layar <strong>/bar</strong>.
               </li>
               <li>
-                <strong>Dapur (/kitchen):</strong> Pesanan makanan masuk otomatis secara real-time berurutan dari yang paling awal (FIFO). Klik <strong>Mulai Masak</strong> (Cooking), lalu klik <strong>Tandai Ready to Serve</strong>.
+                <strong>Open / Closed Tab &amp; Batal:</strong> Gunakan tab <strong>Open &amp; Closed Tab</strong> untuk menambah item ke meja yang masih terbuka, menutup tab saat sudah bayar, atau membatalkan pesanan bila pelanggan batal.
               </li>
               <li>
-                <strong>Notifikasi Kasir/Waiter:</strong> Saat makanan dari Kitchen berubah menjadi <em>Ready to Serve</em>, pemberitahuan langsung muncul di panel atas halaman <strong>/order</strong>.
+                <strong>Dapur (/kitchen):</strong> Pesanan makanan masuk otomatis berurutan (FIFO). Klik <strong>Mulai Masak</strong> (Cooking), lalu klik <strong>Tandai Ready to Serve</strong>.
               </li>
               <li>
-                <strong>Manager (/dashboard):</strong> Memantau seluruh pesanan aktif, penghasilan kotor, serta menu terlaris bulan ini secara real-time.
+                <strong>Manager (/dashboard):</strong> Memantau seluruh pesanan aktif, rekap penghasilan kotor (Closed Tab), menu terlaris, serta upload foto menu.
               </li>
             </ol>
             <div style={{ textAlign: 'right', marginTop: '1rem' }}>

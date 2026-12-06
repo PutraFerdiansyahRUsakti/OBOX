@@ -118,12 +118,13 @@ export default function DashboardPage() {
   }, [loadAll]);
 
   const queueStats = useMemo(() => {
-    const allTickets = orders.flatMap((o) => o.tickets || []);
+    const activeOrders = orders.filter((o) => o.tab_status !== 'cancelled');
+    const allTickets = activeOrders.flatMap((o) => o.tickets || []);
     return {
-      totalOrders: orders.length,
+      totalOrders: activeOrders.length,
       kitchenActive: allTickets.filter((t) => t.station === 'kitchen' && t.status !== 'Ready to Serve').length,
       barActive: allTickets.filter((t) => t.station === 'bar' && t.status !== 'Ready to Serve').length,
-      readyCount: allTickets.filter((t) => t.status === 'Ready to Serve').length,
+      readyCount: allTickets.filter((t) => t.status === 'Ready to Serve' && !t.served_at).length,
     };
   }, [orders]);
 
@@ -218,8 +219,20 @@ export default function DashboardPage() {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
                 <strong style={{ fontSize: '1.05rem' }}>Meja {order.table_number}</strong>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-                  <span className={`badge ${order.tab_status === 'open' ? 'badge-Cooking' : 'badge-Ready'}`}>
-                    {order.tab_status === 'open' ? 'Open Tab' : 'Closed'}
+                  <span
+                    className={`badge ${
+                      order.tab_status === 'open'
+                        ? 'badge-Cooking'
+                        : order.tab_status === 'closed'
+                        ? 'badge-Ready'
+                        : 'badge-Cancelled'
+                    }`}
+                  >
+                    {order.tab_status === 'open'
+                      ? 'Open Tab'
+                      : order.tab_status === 'closed'
+                      ? 'Closed'
+                      : 'Dibatalkan'}
                   </span>
                   <span className="mono-num" style={{ fontSize: '0.8rem', color: 'var(--muted)' }}>
                     #{order.daily_number || order.id} &bull; {formatTime(order.created_at)}

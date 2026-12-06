@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS orders (
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS daily_number INTEGER;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS tab_status VARCHAR(10) NOT NULL DEFAULT 'open';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_tab_status_check;
+ALTER TABLE orders ADD CONSTRAINT orders_tab_status_check CHECK (tab_status IN ('open', 'closed', 'cancelled'));
 
 CREATE TABLE IF NOT EXISTS order_tickets (
     id SERIAL PRIMARY KEY,

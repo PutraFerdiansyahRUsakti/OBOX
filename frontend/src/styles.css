@@ -91,6 +91,32 @@ button:disabled {
   z-index: 20;
 }
 
+.navbar-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.mobile-nav-toggle {
+  display: none;
+}
+
+.navbar-collapse {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.navbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -201,6 +227,16 @@ button:disabled {
   background: #065f46;
 }
 
+.btn-danger {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #fecaca;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: #fecaca;
+}
+
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -259,6 +295,11 @@ button:disabled {
 .badge-Ready {
   background: var(--ready-bg);
   color: var(--ready-text);
+}
+
+.badge-Cancelled {
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .badge-kitchen {
@@ -535,18 +576,63 @@ button:disabled {
   }
 }
 
+@media (max-width: 768px) {
+  .navbar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  .navbar-top {
+    width: 100%;
+  }
+  .mobile-nav-toggle {
+    display: inline-flex;
+  }
+  .navbar-collapse {
+    display: none;
+    flex-direction: column;
+    align-items: stretch;
+    padding-top: 0.65rem;
+    margin-top: 0.65rem;
+    border-top: 1px solid var(--border);
+  }
+  .navbar-collapse.open {
+    display: flex;
+  }
+  .nav-links {
+    flex-direction: column;
+  }
+  .navbar-actions {
+    justify-content: space-between;
+  }
+}
+
 @media (max-width: 600px) {
   .container {
-    padding: 0.85rem;
+    padding: 0.75rem;
   }
   .navbar {
-    padding: 0.6rem 0.85rem;
+    padding: 0.55rem 0.85rem;
   }
-  .chip {
-    min-height: 44px;
+  .hide-on-mobile {
+    display: none;
+  }
+  .category-scroll {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    padding-bottom: 0.25rem;
+    -webkit-overflow-scrolling: touch;
+  }
+  .category-scroll .chip {
+    flex: 0 0 auto;
+    min-height: 40px;
   }
   .menu-grid {
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 145px), 1fr));
+    gap: 0.5rem;
+  }
+  .menu-card {
+    padding: 0.55rem;
   }
 }
 

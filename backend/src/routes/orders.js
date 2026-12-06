@@ -423,7 +423,7 @@ router.get('/stats', requireRoles('manager'), async (req, res, next) => {
 
 /**
  * PATCH /api/orders/:id/tab
- * Mengubah status tab pesanan antara 'open' dan 'closed'.
+ * Mengubah status tab pesanan antara 'open', 'closed', dan 'cancelled'.
  */
 router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next) => {
   const orderId = Number(req.params.id);
@@ -432,15 +432,15 @@ router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next
   }
 
   const tabStatus = typeof req.body?.tab_status === 'string' ? req.body.tab_status.trim() : '';
-  if (!['open', 'closed'].includes(tabStatus)) {
-    return res.status(400).json({ error: "tab_status harus 'open' atau 'closed'." });
+  if (!['open', 'closed', 'cancelled'].includes(tabStatus)) {
+    return res.status(400).json({ error: "tab_status harus 'open', 'closed', atau 'cancelled'." });
   }
 
   try {
     const updatedRes = await pool.query(
       `UPDATE orders
        SET tab_status = $1::varchar,
-           closed_at = CASE WHEN $1::text = 'closed' THEN NOW() ELSE NULL END
+           closed_at = CASE WHEN $1::text IN ('closed', 'cancelled') THEN NOW() ELSE NULL END
        WHERE id = $2
        RETURNING id, daily_number, table_number, customer_name, tab_status, closed_at, estimated_minutes, created_at`,
       [tabStatus, orderId]
@@ -453,7 +453,7 @@ router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next
     const updatedOrder = updatedRes.rows[0];
     const io = req.app.get('io');
     if (io) {
-      io.to('waiter').to('dashboard').emit('order:tab_updated', updatedOrder);
+      io.to('waiter').to('kitchen').to('bar').to('dashboard').emit('order:tab_updated', updatedOrder);
     }
 
     return res.json(updatedOrder);
@@ -465,13 +465,13 @@ router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next
 /**
  * GET /api/orders
  * Mengambil seluruh pesanan beserta tiket dan item-nya, diurutkan FIFO (created_at ASC).
- * Mendukung filter opsional ?tab_status=open|closed.
+ * Mendukung filter opsional ?tab_status=open|closed|cancelled.
  */
 router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
   try {
     const { tab_status: tabStatus } = req.query;
-    if (tabStatus !== undefined && !['open', 'closed'].includes(tabStatus)) {
-      return res.status(400).json({ error: "Parameter tab_status harus 'open' atau 'closed'." });
+    if (tabStatus !== undefined && !['open', 'closed', 'cancelled'].includes(tabStatus)) {
+      return res.status(400).json({ error: "Parameter tab_status harus 'open', 'closed', atau 'cancelled'." });
     }
 
     const params = [];

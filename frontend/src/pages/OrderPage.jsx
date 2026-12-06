@@ -360,14 +360,28 @@ export default function OrderPage() {
   }
 
   async function handleToggleTab(order, nextTabStatus) {
+    if (
+      nextTabStatus === 'cancelled' &&
+      !window.confirm(`Batalkan pesanan Meja ${order.table_number} (Order #${order.daily_number || order.id})?`)
+    ) {
+      return;
+    }
     setUpdatingTabId(order.id);
     setTabError('');
     try {
       await updateOrderTabStatus(order.id, nextTabStatus);
-      if (activeTabOrder?.id === order.id && nextTabStatus === 'closed') {
+      if (activeTabOrder?.id === order.id && nextTabStatus !== 'open') {
         setActiveTabOrder(null);
       }
+      const msg =
+        nextTabStatus === 'cancelled'
+          ? `Pesanan Meja ${order.table_number} dibatalkan.`
+          : nextTabStatus === 'closed'
+          ? `Tab Meja ${order.table_number} ditutup (Lunas).`
+          : `Tab Meja ${order.table_number} dibuka kembali.`;
+      showToast({ type: nextTabStatus === 'cancelled' ? 'info' : 'success', title: 'Status Tab Diperbarui', message: msg });
       await loadOrderTabs();
+      await loadReadyKitchenTickets();
     } catch (err) {
       setTabError(err.message);
       showToast({ type: 'error', title: 'Gagal Mengubah Tab', message: err.message, sound: true });
@@ -385,8 +399,8 @@ export default function OrderPage() {
     <div className="container has-mobile-bar">
       <div className="page-header">
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.4rem' }}>Kasir &amp; Waiter: Input Pesanan</h1>
-          <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
+          <h1 style={{ margin: 0, fontSize: '1.35rem' }}>Kasir &amp; Waiter: Input Pesanan</h1>
+          <div className="hide-on-mobile" style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
             Pesanan makanan otomatis ke Kitchen, minuman dan roti bakar ke Bar.
           </div>
         </div>
@@ -492,7 +506,7 @@ export default function OrderPage() {
             style={{ marginBottom: '0.75rem' }}
           />
 
-          <div className="table-chips">
+          <div className="table-chips category-scroll">
             {categories.map((cat) => (
               <button
                 key={cat}
@@ -792,7 +806,7 @@ export default function OrderPage() {
               Open Tab bisa ditambah pesanan kapan saja. Tutup Tab saat sudah bayar agar masuk ke rekap penjualan.
             </div>
           </div>
-          <div className="table-chips" style={{ marginBottom: 0 }}>
+          <div className="table-chips category-scroll" style={{ marginBottom: 0 }}>
             <button
               type="button"
               className={`chip ${tabFilter === 'open' ? 'selected' : ''}`}
@@ -807,6 +821,13 @@ export default function OrderPage() {
             >
               Closed Tab ({ordersTabList.filter((o) => o.tab_status === 'closed').length})
             </button>
+            <button
+              type="button"
+              className={`chip ${tabFilter === 'cancelled' ? 'selected' : ''}`}
+              onClick={() => setTabFilter('cancelled')}
+            >
+              Dibatalkan ({ordersTabList.filter((o) => o.tab_status === 'cancelled').length})
+            </button>
           </div>
         </div>
 
@@ -816,7 +837,9 @@ export default function OrderPage() {
           <div className="card" style={{ color: 'var(--muted)', textAlign: 'center', padding: '1.5rem' }}>
             {tabFilter === 'open'
               ? 'Belum ada Open Tab yang sedang berjalan.'
-              : 'Belum ada Closed Tab yang sudah dibayar.'}
+              : tabFilter === 'closed'
+              ? 'Belum ada Closed Tab yang sudah dibayar.'
+              : 'Belum ada pesanan yang dibatalkan.'}
           </div>
         ) : (
           <div className="grid-tickets">
@@ -825,8 +848,20 @@ export default function OrderPage() {
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
                     <strong style={{ fontSize: '1.05rem' }}>Meja {order.table_number}</strong>
-                    <span className={`badge ${order.tab_status === 'open' ? 'badge-Cooking' : 'badge-Ready'}`}>
-                      {order.tab_status === 'open' ? 'Open Tab' : 'Closed (Lunas)'}
+                    <span
+                      className={`badge ${
+                        order.tab_status === 'open'
+                          ? 'badge-Cooking'
+                          : order.tab_status === 'closed'
+                          ? 'badge-Ready'
+                          : 'badge-Cancelled'
+                      }`}
+                    >
+                      {order.tab_status === 'open'
+                        ? 'Open Tab'
+                        : order.tab_status === 'closed'
+                        ? 'Closed (Lunas)'
+                        : 'Dibatalkan'}
                     </span>
                   </div>
                   <div className="mono-num" style={{ fontSize: '0.8rem', color: 'var(--muted)', marginBottom: '0.5rem' }}>
@@ -861,7 +896,7 @@ export default function OrderPage() {
                   </div>
 
                   {order.tab_status === 'open' ? (
-                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                    <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
                       <button
                         type="button"
                         className="btn btn-primary"
@@ -872,7 +907,7 @@ export default function OrderPage() {
                           window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
                       >
-                        + Tambah Item
+                        + Tambah
                       </button>
                       <button
                         type="button"
@@ -880,7 +915,15 @@ export default function OrderPage() {
                         disabled={updatingTabId === order.id}
                         onClick={() => handleToggleTab(order, 'closed')}
                       >
-                        {updatingTabId === order.id ? 'Menutup...' : 'Tutup Tab'}
+                        {updatingTabId === order.id ? '...' : 'Tutup Tab'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        disabled={updatingTabId === order.id}
+                        onClick={() => handleToggleTab(order, 'cancelled')}
+                      >
+                        Batalkan
                       </button>
                     </div>
                   ) : (
@@ -891,7 +934,7 @@ export default function OrderPage() {
                       disabled={updatingTabId === order.id}
                       onClick={() => handleToggleTab(order, 'open')}
                     >
-                      {updatingTabId === order.id ? 'Membuka...' : 'Buka Lagi (Open Tab)'}
+                      {updatingTabId === order.id ? 'Membuka...' : order.tab_status === 'cancelled' ? 'Pulihkan (Open Tab)' : 'Buka Lagi (Open Tab)'}
                     </button>
                   )}
                 </div>
