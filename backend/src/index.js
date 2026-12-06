@@ -19,13 +19,17 @@ const server = http.createServer(app);
 const PORT = process.env.PORT || 3000;
 
 const rawOrigins = process.env.CORS_ORIGIN || '*';
-const allowedOrigins = rawOrigins
+const parsedOrigins = rawOrigins
   .split(',')
-  .map((o) => o.trim())
+  .map((o) => o.trim().replace(/\/+$/, ''))
   .filter(Boolean);
 
+const allowedOrigins = Array.from(
+  new Set([...parsedOrigins, 'https://obox-2nf9.vercel.app', 'http://localhost:5173'])
+);
+
 const corsOriginOption =
-  allowedOrigins.length === 0 || allowedOrigins.includes('*')
+  parsedOrigins.length === 0 || parsedOrigins.includes('*')
     ? '*'
     : allowedOrigins;
 
@@ -71,9 +75,25 @@ io.on('connection', (socket) => {
 
 app.set('io', io);
 
-app.use(helmet());
-app.use(cors({ origin: corsOriginOption }));
+const corsOptions = {
+  origin: corsOriginOption,
+  methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+};
+
+app.use(helmet({ crossOriginResourcePolicy: false }));
+app.use(cors(corsOptions));
+app.options('*', cors(corsOptions));
 app.use(express.json({ limit: '1mb' }));
+
+// Root info endpoint
+app.get('/', (req, res) => {
+  res.json({
+    name: 'OBoxResto&Cafe Order & KDS API',
+    status: 'running',
+    health: '/health',
+  });
+});
 
 // Endpoint health check (publik)
 app.get('/health', async (req, res) => {
