@@ -622,6 +622,9 @@ button:disabled {
   .container {
     padding: 0.75rem;
   }
+  .container.has-mobile-bar {
+    padding-bottom: 6.5rem;
+  }
   .navbar {
     padding: 0.55rem 0.85rem;
   }
