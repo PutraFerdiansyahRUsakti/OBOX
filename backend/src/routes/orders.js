@@ -591,7 +591,7 @@ router.delete('/:orderId/items/:itemId', requireRoles('kasir', 'manager'), async
 
 /**
  * GET /api/orders
- * Mengambil seluruh pesanan beserta tiket dan item-nya, diurutkan FIFO (created_at ASC).
+ * Mengambil seluruh pesanan beserta tiket dan item-nya, diurutkan terbaru di atas (created_at DESC).
  * Hanya Open Tab + pesanan yang dibuat/ditutup pada hari operasional ini (lihat jam tutup buku).
  * Mendukung filter opsional ?tab_status=open|closed|cancelled.
  */
@@ -666,7 +666,7 @@ router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
        ) t_items ON true
        ${whereClause}
        GROUP BY o.id
-       ORDER BY o.created_at ASC, o.id ASC`,
+       ORDER BY o.created_at DESC, o.id DESC`,
       params
     );
 

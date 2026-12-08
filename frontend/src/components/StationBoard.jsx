@@ -26,9 +26,11 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
       if (knownTicketIdsRef.current === null) {
         knownTicketIdsRef.current = new Set(data.map((t) => t.id));
       } else {
-        const newlyArrived = data.filter((t) => !knownTicketIdsRef.current.has(t.id));
+        const newlyArrived = data.filter(
+          (t) => !knownTicketIdsRef.current.has(t.id) && t.tab_status !== 'closed'
+        );
+        data.forEach((t) => knownTicketIdsRef.current.add(t.id));
         if (newlyArrived.length > 0) {
-          newlyArrived.forEach((t) => knownTicketIdsRef.current.add(t.id));
           const first = newlyArrived[0];
           showToast({
             type: 'info',
@@ -48,6 +50,7 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
   }, [station, showToast]);
 
   useEffect(() => {
+    knownTicketIdsRef.current = null;
     setLoading(true);
     loadTickets();
 
@@ -68,8 +71,8 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
           message: `${formatTableLabel(newTicket.table_number)} - Tiket #${newTicket.id}`,
           sound: true,
         });
-        return [...prev, newTicket].sort(
-          (a, b) => new Date(a.created_at) - new Date(b.created_at) || a.id - b.id
+        return [newTicket, ...prev].sort(
+          (a, b) => new Date(b.created_at) - new Date(a.created_at) || b.id - a.id
         );
       });
     });
@@ -137,7 +140,7 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
         <div>
           <h1 style={{ margin: 0, fontSize: '1.5rem' }}>{title}</h1>
           <div style={{ fontSize: '0.85rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
-            Urutan Antrean: <strong>FIFO (Waktu Masuk Terawal)</strong> &bull; Status Real-time:{' '}
+            Urutan Antrean: <strong>Terbaru di Atas (Waktu Masuk Terkini)</strong> &bull; Status Real-time:{' '}
             <strong style={{ color: connected ? '#059669' : '#b45309' }}>
               {connected ? 'Terhubung' : 'Mode Polling Cadangan'}
             </strong>

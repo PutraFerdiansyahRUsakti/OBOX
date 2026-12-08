@@ -56,7 +56,7 @@ async function getTicketById(ticketId) {
 
 /**
  * GET /api/tickets?station=kitchen|bar
- * Mengambil daftar tiket antrean FIFO (created_at ASC), bisa difilter per stasiun.
+ * Mengambil daftar tiket antrean (terbaru di atas, created_at DESC), bisa difilter per stasiun.
  */
 router.get('/', async (req, res, next) => {
   try {
@@ -114,7 +114,7 @@ router.get('/', async (req, res, next) => {
        LEFT JOIN menu_items m ON m.id = oi.menu_item_id
        ${whereClause}
        GROUP BY t.id, o.id
-       ORDER BY t.created_at ASC, t.id ASC`,
+       ORDER BY t.created_at DESC, t.id DESC`,
       params
     );
 

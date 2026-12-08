@@ -111,7 +111,7 @@ export default function DashboardPage() {
     socket.on('order:new', (newOrder) => {
       setOrders((prev) => {
         if (prev.some((o) => o.id === newOrder.id)) return prev;
-        return [...prev, newOrder];
+        return [newOrder, ...prev];
       });
       fetchOrderStats().then(setStatsData).catch(() => {});
     });

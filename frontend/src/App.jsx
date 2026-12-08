@@ -74,6 +74,7 @@ export default function App() {
             element={
               <RequireRole user={user} allowedRoles={['kitchen', 'manager']}>
                 <StationBoard
+                  key="kitchen"
                   station="kitchen"
                   title="Layar Dapur: Kitchen (Makanan)"
                   actionCookingLabel="Mulai Masak"
@@ -86,6 +87,7 @@ export default function App() {
             element={
               <RequireRole user={user} allowedRoles={['kasir', 'manager']}>
                 <StationBoard
+                  key="bar"
                   station="bar"
                   title="Layar Kasir / Bartender: Bar (Minuman & Roti Bakar)"
                   actionCookingLabel="Mulai Buat"
