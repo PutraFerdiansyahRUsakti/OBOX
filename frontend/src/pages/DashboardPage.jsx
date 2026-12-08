@@ -5,6 +5,7 @@ import {
   fetchOrderStats,
   fetchSettings,
   formatRupiah,
+  formatTableLabel,
   formatTime,
   updateDayCutoff,
   updateMenuPhoto,
@@ -151,12 +152,14 @@ export default function DashboardPage() {
 
   const queueStats = useMemo(() => {
     const activeOrders = orders.filter((o) => o.tab_status !== 'cancelled');
-    const allTickets = activeOrders.flatMap((o) => o.tickets || []);
+    const openTickets = orders
+      .filter((o) => o.tab_status === 'open')
+      .flatMap((o) => o.tickets || []);
     return {
       totalOrders: activeOrders.length,
-      kitchenActive: allTickets.filter((t) => t.station === 'kitchen' && t.status !== 'Ready to Serve').length,
-      barActive: allTickets.filter((t) => t.station === 'bar' && t.status !== 'Ready to Serve').length,
-      readyCount: allTickets.filter((t) => t.status === 'Ready to Serve' && !t.served_at).length,
+      kitchenActive: openTickets.filter((t) => t.station === 'kitchen' && t.status !== 'Ready to Serve').length,
+      barActive: openTickets.filter((t) => t.station === 'bar' && t.status !== 'Ready to Serve').length,
+      readyCount: openTickets.filter((t) => t.status === 'Ready to Serve' && !t.served_at).length,
     };
   }, [orders]);
 
@@ -267,7 +270,7 @@ export default function DashboardPage() {
           {orders.map((order) => (
             <div key={order.id} className="card">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.4rem' }}>
-                <strong style={{ fontSize: '1.05rem' }}>Meja {order.table_number}</strong>
+                <strong style={{ fontSize: '1.05rem' }}>{formatTableLabel(order.table_number)}</strong>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
                   <span
                     className={`badge ${

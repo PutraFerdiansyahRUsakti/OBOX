@@ -162,3 +162,10 @@ export function formatTime(isoString) {
     second: '2-digit',
   });
 }
+
+export function formatTableLabel(tableNumber) {
+  const val = String(tableNumber || '').trim();
+  if (!val) return '-';
+  if (/^take\s*away$/i.test(val)) return 'Takeaway';
+  return `Meja ${val}`;
+}

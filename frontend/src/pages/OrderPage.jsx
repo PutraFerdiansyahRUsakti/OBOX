@@ -7,6 +7,7 @@ import {
   fetchOrders,
   fetchTickets,
   formatRupiah,
+  formatTableLabel,
   formatTime,
   markAllTicketsServed,
   markTicketServed,
@@ -81,7 +82,7 @@ export default function OrderPage() {
           showToast({
             type: 'success',
             title: `Siap Antar (${first.station === 'kitchen' ? 'Kitchen' : 'Bar'})`,
-            message: `Meja ${first.table_number} - Tiket #${first.id} siap diantar.`,
+            message: `${formatTableLabel(first.table_number)} - Tiket #${first.id} siap diantar.`,
             sound: true,
           });
         }
@@ -147,7 +148,7 @@ export default function OrderPage() {
           showToast({
             type: 'success',
             title: `Siap Antar (${ticket.station === 'kitchen' ? 'Kitchen' : 'Bar'})`,
-            message: `Meja ${ticket.table_number} - Tiket #${ticket.id} siap diantar.`,
+            message: `${formatTableLabel(ticket.table_number)} - Tiket #${ticket.id} siap diantar.`,
             sound: true,
           });
         }
@@ -354,8 +355,8 @@ export default function OrderPage() {
         .join(' & ');
 
       const successText = activeTabOrder
-        ? `Tambahan item untuk Meja ${result.table_number} (Order #${result.daily_number || result.id}) terkirim (${ticketSummary}).`
-        : `Pesanan baru Meja ${result.table_number} (Order #${result.daily_number || result.id}) terkirim (${ticketSummary}).`;
+        ? `Tambahan item untuk ${formatTableLabel(result.table_number)} (Order #${result.daily_number || result.id}) terkirim (${ticketSummary}).`
+        : `Pesanan baru ${formatTableLabel(result.table_number)} (Order #${result.daily_number || result.id}) terkirim (${ticketSummary}).`;
 
       setSubmitSuccess(successText);
       showToast({ type: 'success', title: 'Pesanan Terkirim', message: successText });
@@ -379,7 +380,7 @@ export default function OrderPage() {
   async function handleToggleTab(order, nextTabStatus) {
     if (
       nextTabStatus === 'cancelled' &&
-      !window.confirm(`Batalkan pesanan Meja ${order.table_number} (Order #${order.daily_number || order.id})?`)
+      !window.confirm(`Batalkan pesanan ${formatTableLabel(order.table_number)} (Order #${order.daily_number || order.id})?`)
     ) {
       return;
     }
@@ -392,10 +393,10 @@ export default function OrderPage() {
       }
       const msg =
         nextTabStatus === 'cancelled'
-          ? `Pesanan Meja ${order.table_number} dibatalkan.`
+          ? `Pesanan ${formatTableLabel(order.table_number)} dibatalkan.`
           : nextTabStatus === 'closed'
-          ? `Tab Meja ${order.table_number} ditutup (Lunas).`
-          : `Tab Meja ${order.table_number} dibuka kembali.`;
+          ? `Tab ${formatTableLabel(order.table_number)} ditutup (Lunas).`
+          : `Tab ${formatTableLabel(order.table_number)} dibuka kembali.`;
       showToast({ type: nextTabStatus === 'cancelled' ? 'info' : 'success', title: 'Status Tab Diperbarui', message: msg });
       await loadOrderTabs();
       await loadReadyKitchenTickets();
@@ -411,8 +412,8 @@ export default function OrderPage() {
     const cancelQty = 1;
     const promptText =
       item.quantity > 1
-        ? `Batalkan 1 porsi "${item.name}" dari Meja ${order.table_number} (sisa jadi ${item.quantity - 1})?`
-        : `Batalkan "${item.name}" dari Meja ${order.table_number}?`;
+        ? `Batalkan 1 porsi "${item.name}" dari ${formatTableLabel(order.table_number)} (sisa jadi ${item.quantity - 1})?`
+        : `Batalkan "${item.name}" dari ${formatTableLabel(order.table_number)}?`;
     if (!window.confirm(promptText)) {
       return;
     }
@@ -422,9 +423,9 @@ export default function OrderPage() {
     try {
       const res = await cancelOrderItem(order.id, item.id, cancelQty);
       const msg = res.order_cancelled
-        ? `"${item.name}" dibatalkan. Semua item kosong sehingga Tab Meja ${order.table_number} ikut dibatalkan.`
+        ? `"${item.name}" dibatalkan. Semua item kosong sehingga Tab ${formatTableLabel(order.table_number)} ikut dibatalkan.`
         : res.deleted_item
-        ? `Item "${item.name}" pada Meja ${order.table_number} dibatalkan.`
+        ? `Item "${item.name}" pada ${formatTableLabel(order.table_number)} dibatalkan.`
         : `1x "${item.name}" dibatalkan (sisa ${res.remaining_quantity}x).`;
       showToast({ type: 'info', title: 'Item Dibatalkan', message: msg });
       if (res.order_cancelled && activeTabOrder?.id === order.id) {
@@ -514,7 +515,7 @@ export default function OrderPage() {
                       {ticket.station === 'kitchen' ? 'Kitchen' : 'Bar'}
                     </span>
                     <span>
-                      Meja {ticket.table_number}
+                      {formatTableLabel(ticket.table_number)}
                       {ticket.customer_name ? ` (${ticket.customer_name})` : ''}
                     </span>
                     <span className="mono-num" style={{ fontWeight: 400, color: 'var(--muted)', fontSize: '0.8rem' }}>
@@ -672,7 +673,7 @@ export default function OrderPage() {
           {activeTabOrder && (
             <div className="alert alert-info" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
               <span>
-                Menambah ke Open Tab: <strong>Meja {activeTabOrder.table_number}</strong> (Order #{activeTabOrder.daily_number || activeTabOrder.id})
+                Menambah ke Open Tab: <strong>{formatTableLabel(activeTabOrder.table_number)}</strong> (Order #{activeTabOrder.daily_number || activeTabOrder.id})
               </span>
               <button
                 type="button"
@@ -897,7 +898,7 @@ export default function OrderPage() {
               <div key={order.id} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.75rem' }}>
                 <div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.3rem' }}>
-                    <strong style={{ fontSize: '1.05rem' }}>Meja {order.table_number}</strong>
+                    <strong style={{ fontSize: '1.05rem' }}>{formatTableLabel(order.table_number)}</strong>
                     <span
                       className={`badge ${
                         order.tab_status === 'open'
@@ -1023,9 +1024,9 @@ export default function OrderPage() {
           </div>
           <div style={{ fontSize: '0.76rem', color: '#cbd5e1' }}>
             {activeTabOrder
-              ? `Open Tab: Meja ${activeTabOrder.table_number}`
+              ? `Open Tab: ${formatTableLabel(activeTabOrder.table_number)}`
               : tableNumber
-              ? `Meja ${tableNumber}`
+              ? formatTableLabel(tableNumber)
               : 'Meja belum dipilih'}
           </div>
         </div>

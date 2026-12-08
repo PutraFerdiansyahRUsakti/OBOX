@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { fetchTickets, formatTime, updateTicketStatus } from '../api';
+import { fetchTickets, formatTableLabel, formatTime, updateTicketStatus } from '../api';
 import { createRoomSocket } from '../socket';
 import { useToast } from './ToastProvider';
 
@@ -33,7 +33,7 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
           showToast({
             type: 'info',
             title: `Pesanan Baru Masuk (${station === 'kitchen' ? 'Kitchen' : 'Bar'})`,
-            message: `Meja ${first.table_number} - Tiket #${first.id}`,
+            message: `${formatTableLabel(first.table_number)} - Tiket #${first.id}`,
             sound: true,
           });
         }
@@ -65,7 +65,7 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
         showToast({
           type: 'info',
           title: `Pesanan Baru Masuk (${station === 'kitchen' ? 'Kitchen' : 'Bar'})`,
-          message: `Meja ${newTicket.table_number} - Tiket #${newTicket.id}`,
+          message: `${formatTableLabel(newTicket.table_number)} - Tiket #${newTicket.id}`,
           sound: true,
         });
         return [...prev, newTicket].sort(
@@ -81,10 +81,8 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
       );
     });
 
-    socket.on('order:tab_updated', (updatedOrder) => {
-      if (updatedOrder?.tab_status === 'cancelled') {
-        loadTickets();
-      }
+    socket.on('order:tab_updated', () => {
+      loadTickets();
     });
 
     // Fallback polling setiap 3 detik jika koneksi real-time tidak aktif (misal di Vercel)
@@ -109,7 +107,7 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
     try {
       const updated = await updateTicketStatus(ticket.id, nextStatus);
       setTickets((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
-      const msg = `Tiket #${ticket.id} (Meja ${ticket.table_number}) diperbarui ke ${nextStatus}.`;
+      const msg = `Tiket #${ticket.id} (${formatTableLabel(ticket.table_number)}) diperbarui ke ${nextStatus}.`;
       setSuccessMsg(msg);
       showToast({ type: 'success', title: 'Status Diperbarui', message: msg });
     } catch (err) {
@@ -121,11 +119,17 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
     }
   }
 
+  const openTickets = useMemo(
+    () => tickets.filter((t) => t.tab_status !== 'closed'),
+    [tickets]
+  );
+
   const visibleTickets = useMemo(() => {
     if (filter === 'all') return tickets;
-    if (filter === 'active') return tickets.filter((t) => t.status !== 'Ready to Serve');
-    return tickets.filter((t) => t.status === filter);
-  }, [tickets, filter]);
+    if (filter === 'active') return openTickets.filter((t) => t.status !== 'Ready to Serve');
+    if (filter === 'Ready to Serve') return tickets.filter((t) => t.status === 'Ready to Serve');
+    return openTickets.filter((t) => t.status === filter);
+  }, [tickets, openTickets, filter]);
 
   return (
     <div className="container">
@@ -147,9 +151,9 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
 
       <div className="table-chips" style={{ marginBottom: '1rem' }}>
         {[
-          { key: 'active', label: `Antrean Aktif (${tickets.filter((t) => t.status !== 'Ready to Serve').length})` },
-          { key: 'Pending', label: `Pending (${tickets.filter((t) => t.status === 'Pending').length})` },
-          { key: 'Cooking', label: `Cooking (${tickets.filter((t) => t.status === 'Cooking').length})` },
+          { key: 'active', label: `Antrean Aktif (${openTickets.filter((t) => t.status !== 'Ready to Serve').length})` },
+          { key: 'Pending', label: `Pending (${openTickets.filter((t) => t.status === 'Pending').length})` },
+          { key: 'Cooking', label: `Cooking (${openTickets.filter((t) => t.status === 'Cooking').length})` },
           { key: 'Ready to Serve', label: `Ready to Serve (${tickets.filter((t) => t.status === 'Ready to Serve').length})` },
           { key: 'all', label: `Semua (${tickets.length})` },
         ].map((tab) => (
@@ -180,7 +184,7 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                   <span className="mono-num" style={{ fontWeight: 800, fontSize: '1.1rem' }}>
-                    #{index + 1} &bull; Meja {ticket.table_number}
+                    #{index + 1} &bull; {formatTableLabel(ticket.table_number)}
                   </span>
                   <span className={`badge ${STATUS_BADGE[ticket.status] || ''}`}>
                     {ticket.status}
