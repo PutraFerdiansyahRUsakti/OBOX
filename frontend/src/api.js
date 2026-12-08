@@ -89,10 +89,17 @@ export function fetchOrderStats() {
   return request('/api/orders/stats');
 }
 
-export function updateOrderTabStatus(orderId, tabStatus) {
+export function updateOrderTabStatus(orderId, tabStatus, payment = null) {
+  const payload = { tab_status: tabStatus };
+  if (payment?.payment_method) {
+    payload.payment_method = payment.payment_method;
+  }
+  if (Array.isArray(payment?.payment_breakdown)) {
+    payload.payment_breakdown = payment.payment_breakdown;
+  }
   return request(`/api/orders/${orderId}/tab`, {
     method: 'PATCH',
-    body: JSON.stringify({ tab_status: tabStatus }),
+    body: JSON.stringify(payload),
   });
 }
 
@@ -161,6 +168,35 @@ export function formatTime(isoString) {
     minute: '2-digit',
     second: '2-digit',
   });
+}
+
+export const PAYMENT_METHODS = [
+  { key: 'qris', label: 'QRIS' },
+  { key: 'debit', label: 'Debit' },
+  { key: 'cash', label: 'Cash' },
+  { key: 'gopay', label: 'GoPay' },
+  { key: 'shopeepay', label: 'ShopeePay' },
+];
+
+export const PAYMENT_METHOD_LABELS = {
+  qris: 'QRIS',
+  debit: 'Debit',
+  cash: 'Cash',
+  gopay: 'GoPay',
+  shopeepay: 'ShopeePay',
+  mixed: 'Mixed',
+  unspecified: 'Belum Tercatat',
+};
+
+export function formatPaymentSummary(order) {
+  if (!order?.payment_method) return null;
+  if (order.payment_method === 'mixed' && Array.isArray(order.payment_breakdown) && order.payment_breakdown.length > 0) {
+    const parts = order.payment_breakdown.map(
+      (p) => `${PAYMENT_METHOD_LABELS[p.method] || p.method} ${formatRupiah(p.amount)}`
+    );
+    return `Mixed (${parts.join(' + ')})`;
+  }
+  return PAYMENT_METHOD_LABELS[order.payment_method] || order.payment_method;
 }
 
 export function formatTableLabel(tableNumber) {

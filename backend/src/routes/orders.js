@@ -25,6 +25,9 @@ const OBOX_2_CHOICES = new Set([
   'Nasi Goreng Ayam',
 ]);
 
+const SINGLE_PAYMENT_METHODS = ['qris', 'debit', 'cash', 'gopay', 'shopeepay'];
+const VALID_PAYMENT_METHODS = [...SINGLE_PAYMENT_METHODS, 'mixed'];
+
 /**
  * Validasi payload pembuatan pesanan baru.
  * Mengembalikan string pesan error (bahasa Indonesia) jika tidak valid, atau null jika valid.
@@ -414,6 +417,57 @@ router.get('/stats', requireRoles('manager'), async (req, res, next) => {
        LIMIT 5`
     );
 
+    const paymentBreakdownRes = await pool.query(
+      `WITH today AS (SELECT business_date(NOW()) AS d),
+       closed_orders AS (
+         SELECT
+           o.id,
+           o.payment_breakdown,
+           business_date(COALESCE(o.closed_at, o.created_at)) = today.d AS is_today,
+           COALESCE((
+             SELECT SUM(oi2.quantity * COALESCE(oi2.unit_price, m2.price))::bigint
+             FROM order_items oi2
+             JOIN menu_items m2 ON m2.id = oi2.menu_item_id
+             WHERE oi2.order_id = o.id
+           ), 0) AS order_total
+         FROM orders o
+         CROSS JOIN today
+         WHERE o.tab_status = 'closed'
+           AND date_trunc('month', business_date(COALESCE(o.closed_at, o.created_at))) = date_trunc('month', today.d)
+       ),
+       entries AS (
+         SELECT
+           co.is_today,
+           elem->>'method' AS method,
+           (elem->>'amount')::bigint AS amount
+         FROM closed_orders co,
+         LATERAL jsonb_array_elements(co.payment_breakdown) AS elem
+         WHERE co.payment_breakdown IS NOT NULL AND jsonb_typeof(co.payment_breakdown) = 'array'
+         UNION ALL
+         SELECT
+           co.is_today,
+           'unspecified' AS method,
+           co.order_total AS amount
+         FROM closed_orders co
+         WHERE co.payment_breakdown IS NULL
+       )
+       SELECT
+         method,
+         COALESCE(SUM(CASE WHEN is_today THEN amount ELSE 0 END), 0)::bigint AS total_today,
+         COALESCE(SUM(amount), 0)::bigint AS total_month
+       FROM entries
+       GROUP BY method`
+    );
+
+    const paymentSummaryToday = { qris: 0, debit: 0, cash: 0, gopay: 0, shopeepay: 0, unspecified: 0 };
+    const paymentSummaryMonth = { qris: 0, debit: 0, cash: 0, gopay: 0, shopeepay: 0, unspecified: 0 };
+    for (const r of paymentBreakdownRes.rows) {
+      if (Object.prototype.hasOwnProperty.call(paymentSummaryToday, r.method)) {
+        paymentSummaryToday[r.method] = Number(r.total_today);
+        paymentSummaryMonth[r.method] = Number(r.total_month);
+      }
+    }
+
     const row = summaryRes.rows[0];
     return res.json({
       orders_today: row.orders_today,
@@ -422,6 +476,8 @@ router.get('/stats', requireRoles('manager'), async (req, res, next) => {
       gross_revenue_month: Number(row.gross_revenue_month),
       open_tabs_count: row.open_tabs_count,
       open_tabs_revenue: Number(row.open_tabs_revenue),
+      payment_summary_today: paymentSummaryToday,
+      payment_summary_month: paymentSummaryMonth,
       top_menu_month: topMenuRes.rows.map((r) => ({
         ...r,
         total_revenue: Number(r.total_revenue),
@@ -435,6 +491,8 @@ router.get('/stats', requireRoles('manager'), async (req, res, next) => {
 /**
  * PATCH /api/orders/:id/tab
  * Mengubah status tab pesanan antara 'open', 'closed', dan 'cancelled'.
+ * Saat 'closed', wajib menyertakan payment_method ('qris'|'debit'|'cash'|'gopay'|'shopeepay'|'mixed')
+ * dan (untuk 'mixed') payment_breakdown: [{ method, amount }, ...] yang jumlahnya sama dengan total tagihan.
  */
 router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next) => {
   const orderId = Number(req.params.id);
@@ -448,13 +506,88 @@ router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next
   }
 
   try {
+    let paymentMethod = null;
+    let paymentBreakdown = null;
+
+    if (tabStatus === 'closed') {
+      const totalRes = await pool.query(
+        `SELECT
+           o.id,
+           COALESCE((
+             SELECT SUM(oi.quantity * COALESCE(oi.unit_price, m.price))::bigint
+             FROM order_items oi
+             JOIN menu_items m ON m.id = oi.menu_item_id
+             WHERE oi.order_id = o.id
+           ), 0) AS total_price
+         FROM orders o
+         WHERE o.id = $1`,
+        [orderId]
+      );
+
+      if (totalRes.rows.length === 0) {
+        return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
+      }
+
+      const orderTotal = Number(totalRes.rows[0].total_price);
+      const rawMethod = typeof req.body?.payment_method === 'string'
+        ? req.body.payment_method.trim().toLowerCase()
+        : '';
+
+      if (!VALID_PAYMENT_METHODS.includes(rawMethod)) {
+        return res.status(400).json({
+          error: 'Pilih metode pembayaran: QRIS, Debit, Cash, GoPay, ShopeePay, atau Mixed.',
+        });
+      }
+
+      if (rawMethod === 'mixed') {
+        const rawList = Array.isArray(req.body?.payment_breakdown) ? req.body.payment_breakdown : [];
+        const merged = new Map();
+
+        for (const entry of rawList) {
+          const m = typeof entry?.method === 'string' ? entry.method.trim().toLowerCase() : '';
+          const amt = Number(entry?.amount);
+          if (!SINGLE_PAYMENT_METHODS.includes(m)) {
+            return res.status(400).json({ error: `Metode pembayaran '${m || '-'}' tidak valid untuk Mixed.` });
+          }
+          if (!Number.isFinite(amt) || !Number.isInteger(amt) || amt < 0) {
+            return res.status(400).json({ error: 'Nominal setiap metode pembayaran harus bilangan bulat >= 0.' });
+          }
+          if (amt > 0) {
+            merged.set(m, (merged.get(m) || 0) + amt);
+          }
+        }
+
+        const normalized = Array.from(merged.entries()).map(([method, amount]) => ({ method, amount }));
+        if (normalized.length < 2) {
+          return res.status(400).json({
+            error: 'Pembayaran Mixed harus mengisi minimal 2 metode pembayaran dengan nominal lebih dari 0.',
+          });
+        }
+
+        const sumAmount = normalized.reduce((acc, item) => acc + item.amount, 0);
+        if (sumAmount !== orderTotal) {
+          return res.status(400).json({
+            error: `Total rincian Mixed (${sumAmount.toLocaleString('id-ID')}) harus sama dengan total tagihan (${orderTotal.toLocaleString('id-ID')}).`,
+          });
+        }
+
+        paymentMethod = 'mixed';
+        paymentBreakdown = normalized;
+      } else {
+        paymentMethod = rawMethod;
+        paymentBreakdown = [{ method: rawMethod, amount: orderTotal }];
+      }
+    }
+
     const updatedRes = await pool.query(
       `UPDATE orders
        SET tab_status = $1::varchar,
-           closed_at = CASE WHEN $1::text IN ('closed', 'cancelled') THEN NOW() ELSE NULL END
-       WHERE id = $2
-       RETURNING id, daily_number, table_number, customer_name, tab_status, closed_at, estimated_minutes, created_at`,
-      [tabStatus, orderId]
+           closed_at = CASE WHEN $1::text IN ('closed', 'cancelled') THEN NOW() ELSE NULL END,
+           payment_method = $2::varchar,
+           payment_breakdown = $3::jsonb
+       WHERE id = $4
+       RETURNING id, daily_number, table_number, customer_name, tab_status, closed_at, payment_method, payment_breakdown, estimated_minutes, created_at`,
+      [tabStatus, paymentMethod, paymentBreakdown ? JSON.stringify(paymentBreakdown) : null, orderId]
     );
 
     if (updatedRes.rows.length === 0) {
@@ -623,6 +756,8 @@ router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
          o.customer_name,
          o.tab_status,
          o.closed_at,
+         o.payment_method,
+         o.payment_breakdown,
          o.estimated_minutes,
          o.created_at,
          COALESCE((

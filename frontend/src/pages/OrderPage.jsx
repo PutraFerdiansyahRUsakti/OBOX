@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  PAYMENT_METHODS,
   cancelOrderItem,
   createOrder,
   estimateOrderTime,
   fetchMenu,
   fetchOrders,
   fetchTickets,
+  formatPaymentSummary,
   formatRupiah,
   formatTableLabel,
   formatTime,
@@ -53,18 +55,20 @@ export default function OrderPage() {
   const [cancellingItemId, setCancellingItemId] = useState(null);
   const [tabError, setTabError] = useState('');
   const [variantModalPkg, setVariantModalPkg] = useState(null); // { pkgItem, choices, selectedDrink }
+  const [paymentModal, setPaymentModal] = useState(null); // { order, method, mixedAmounts, error }
 
   useEffect(() => {
-    if (!mobileCartOpen && !variantModalPkg) return;
+    if (!mobileCartOpen && !variantModalPkg && !paymentModal) return;
     function handleKeyDown(e) {
       if (e.key === 'Escape') {
         setMobileCartOpen(false);
         setVariantModalPkg(null);
+        setPaymentModal(null);
       }
     }
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [mobileCartOpen, variantModalPkg]);
+  }, [mobileCartOpen, variantModalPkg, paymentModal]);
 
   const loadReadyKitchenTickets = useCallback(async () => {
     try {
@@ -377,32 +381,84 @@ export default function OrderPage() {
     }
   }
 
-  async function handleToggleTab(order, nextTabStatus) {
+  function openPaymentModal(order) {
+    setPaymentModal({
+      order,
+      method: 'qris',
+      mixedAmounts: { qris: '', debit: '', cash: '', gopay: '', shopeepay: '' },
+      error: '',
+    });
+  }
+
+  async function handleConfirmPayment(e) {
+    e.preventDefault();
+    if (!paymentModal) return;
+    const { order, method, mixedAmounts } = paymentModal;
+    let paymentPayload = { payment_method: method };
+
+    if (method === 'mixed') {
+      const breakdown = PAYMENT_METHODS.map((m) => ({
+        method: m.key,
+        amount: parseInt(String(mixedAmounts[m.key] || '').replace(/\D/g, ''), 10) || 0,
+      })).filter((entry) => entry.amount > 0);
+
+      if (breakdown.length < 2) {
+        setPaymentModal((prev) => ({
+          ...prev,
+          error: 'Isi minimal 2 metode pembayaran untuk pembayaran Mixed.',
+        }));
+        return;
+      }
+
+      const sum = breakdown.reduce((acc, item) => acc + item.amount, 0);
+      if (sum !== order.total_price) {
+        setPaymentModal((prev) => ({
+          ...prev,
+          error: `Total rincian (${formatRupiah(sum)}) harus sama dengan total tagihan (${formatRupiah(order.total_price)}).`,
+        }));
+        return;
+      }
+      paymentPayload = { payment_method: 'mixed', payment_breakdown: breakdown };
+    }
+
+    const ok = await handleToggleTab(order, 'closed', paymentPayload);
+    if (ok) {
+      setPaymentModal(null);
+    }
+  }
+
+  async function handleToggleTab(order, nextTabStatus, paymentPayload = null) {
     if (
       nextTabStatus === 'cancelled' &&
       !window.confirm(`Batalkan pesanan ${formatTableLabel(order.table_number)} (Order #${order.daily_number || order.id})?`)
     ) {
-      return;
+      return false;
     }
     setUpdatingTabId(order.id);
     setTabError('');
     try {
-      await updateOrderTabStatus(order.id, nextTabStatus);
+      const updated = await updateOrderTabStatus(order.id, nextTabStatus, paymentPayload);
       if (activeTabOrder?.id === order.id && nextTabStatus !== 'open') {
         setActiveTabOrder(null);
       }
+      const payText = formatPaymentSummary(updated);
       const msg =
         nextTabStatus === 'cancelled'
           ? `Pesanan ${formatTableLabel(order.table_number)} dibatalkan.`
           : nextTabStatus === 'closed'
-          ? `Tab ${formatTableLabel(order.table_number)} ditutup (Lunas).`
+          ? `Tab ${formatTableLabel(order.table_number)} ditutup (Lunas${payText ? ` • ${payText}` : ''}).`
           : `Tab ${formatTableLabel(order.table_number)} dibuka kembali.`;
       showToast({ type: nextTabStatus === 'cancelled' ? 'info' : 'success', title: 'Status Tab Diperbarui', message: msg });
       await loadOrderTabs();
       await loadReadyKitchenTickets();
+      return true;
     } catch (err) {
       setTabError(err.message);
+      if (paymentModal?.order?.id === order.id) {
+        setPaymentModal((prev) => (prev ? { ...prev, error: err.message } : null));
+      }
       showToast({ type: 'error', title: 'Gagal Mengubah Tab', message: err.message, sound: true });
+      return false;
     } finally {
       setUpdatingTabId(null);
     }
@@ -960,10 +1016,16 @@ export default function OrderPage() {
                 </div>
 
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, marginBottom: '0.65rem', borderTop: '1px solid var(--border)', paddingTop: '0.5rem' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, marginBottom: order.payment_method ? '0.35rem' : '0.65rem', borderTop: '1px solid var(--border)', paddingTop: '0.5rem' }}>
                     <span>Total Tagihan</span>
                     <span className="mono-num">{formatRupiah(order.total_price)}</span>
                   </div>
+
+                  {order.payment_method && (
+                    <div style={{ fontSize: '0.82rem', color: '#065f46', background: '#ecfdf5', border: '1px solid #a7f3d0', borderRadius: '6px', padding: '0.35rem 0.55rem', marginBottom: '0.65rem' }}>
+                      Pembayaran: <strong>{formatPaymentSummary(order)}</strong>
+                    </div>
+                  )}
 
                   {order.tab_status === 'open' ? (
                     <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
@@ -983,7 +1045,7 @@ export default function OrderPage() {
                         type="button"
                         className="btn btn-ready"
                         disabled={updatingTabId === order.id}
-                        onClick={() => handleToggleTab(order, 'closed')}
+                        onClick={() => openPaymentModal(order)}
                       >
                         {updatingTabId === order.id ? '...' : 'Tutup Tab'}
                       </button>
@@ -1127,6 +1189,208 @@ export default function OrderPage() {
           </div>
         </div>
       )}
+      {/* Modal Pilih Metode Pembayaran (Tutup Tab) */}
+      {paymentModal && (() => {
+        const order = paymentModal.order;
+        const parsedAmounts = PAYMENT_METHODS.map((m) => ({
+          ...m,
+          amount: parseInt(String(paymentModal.mixedAmounts[m.key] || '').replace(/\D/g, ''), 10) || 0,
+        }));
+        const mixedTotal = parsedAmounts.reduce((acc, item) => acc + item.amount, 0);
+        const mixedDiff = order.total_price - mixedTotal;
+        const filledCount = parsedAmounts.filter((item) => item.amount > 0).length;
+        const isMixedReady = paymentModal.method !== 'mixed' || (filledCount >= 2 && mixedDiff === 0);
+
+        return (
+          <div
+            className="modal-backdrop"
+            onClick={() => !updatingTabId && setPaymentModal(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="payment-modal-title"
+          >
+            <form
+              className="modal-box card-elevated"
+              onSubmit={handleConfirmPayment}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h2 id="payment-modal-title" style={{ margin: '0 0 0.25rem 0', fontSize: '1.15rem' }}>
+                Pilih Metode Pembayaran
+              </h2>
+              <div style={{ fontSize: '0.84rem', color: 'var(--muted)', marginBottom: '0.85rem' }}>
+                {formatTableLabel(order.table_number)} &bull; Order #{order.daily_number || order.id}
+                {order.customer_name ? ` • ${order.customer_name}` : ''}
+              </div>
+
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  background: 'var(--surface-subtle)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '8px',
+                  padding: '0.65rem 0.85rem',
+                  marginBottom: '1rem',
+                }}
+              >
+                <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>Total Tagihan</span>
+                <strong className="mono-num" style={{ fontSize: '1.2rem', color: 'var(--primary-ink)' }}>
+                  {formatRupiah(order.total_price)}
+                </strong>
+              </div>
+
+              <div style={{ fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.45rem' }}>
+                Metode Pembayaran:
+              </div>
+              <div className="table-chips" style={{ marginBottom: '1rem' }}>
+                {[...PAYMENT_METHODS, { key: 'mixed', label: 'Mixed (Split)' }].map((m) => (
+                  <button
+                    key={m.key}
+                    type="button"
+                    className={`chip ${paymentModal.method === m.key ? 'selected' : ''}`}
+                    onClick={() =>
+                      setPaymentModal((prev) => ({ ...prev, method: m.key, error: '' }))
+                    }
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              {paymentModal.method === 'mixed' && (
+                <div
+                  style={{
+                    border: '1px solid var(--border)',
+                    borderRadius: '8px',
+                    padding: '0.75rem',
+                    marginBottom: '0.9rem',
+                  }}
+                >
+                  <div style={{ fontSize: '0.82rem', color: 'var(--muted)', marginBottom: '0.6rem' }}>
+                    Masukkan nominal untuk minimal 2 metode (total harus pas {formatRupiah(order.total_price)}):
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                    {parsedAmounts.map((m) => {
+                      const otherSum = mixedTotal - m.amount;
+                      const remainingForThis = Math.max(0, order.total_price - otherSum);
+                      return (
+                        <div
+                          key={m.key}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: '0.5rem',
+                          }}
+                        >
+                          <label
+                            htmlFor={`mixed-${m.key}`}
+                            style={{ width: '92px', fontWeight: 600, fontSize: '0.88rem', flexShrink: 0 }}
+                          >
+                            {m.label}
+                          </label>
+                          <input
+                            id={`mixed-${m.key}`}
+                            type="text"
+                            inputMode="numeric"
+                            className="input mono-num"
+                            placeholder="0"
+                            style={{ minHeight: '38px', padding: '0.35rem 0.6rem' }}
+                            value={paymentModal.mixedAmounts[m.key]}
+                            onChange={(e) => {
+                              const digits = e.target.value.replace(/\D/g, '');
+                              setPaymentModal((prev) => ({
+                                ...prev,
+                                error: '',
+                                mixedAmounts: { ...prev.mixedAmounts, [m.key]: digits },
+                              }));
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-secondary btn-compact"
+                            style={{ whiteSpace: 'nowrap', fontSize: '0.76rem' }}
+                            disabled={remainingForThis <= 0 && m.amount === 0}
+                            onClick={() =>
+                              setPaymentModal((prev) => ({
+                                ...prev,
+                                error: '',
+                                mixedAmounts: {
+                                  ...prev.mixedAmounts,
+                                  [m.key]: remainingForThis > 0 ? String(remainingForThis) : '',
+                                },
+                              }))
+                            }
+                          >
+                            Isi Sisa
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginTop: '0.75rem',
+                      paddingTop: '0.6rem',
+                      borderTop: '1px solid var(--border)',
+                      fontSize: '0.86rem',
+                      fontWeight: 700,
+                    }}
+                  >
+                    <span>Terisi: <span className="mono-num">{formatRupiah(mixedTotal)}</span></span>
+                    <span
+                      className="mono-num"
+                      style={{
+                        color: mixedDiff === 0 && filledCount >= 2
+                          ? '#047857'
+                          : mixedDiff < 0
+                          ? '#b91c1c'
+                          : '#b45309',
+                      }}
+                    >
+                      {mixedDiff === 0
+                        ? filledCount >= 2
+                          ? 'Pas!'
+                          : 'Pilih min. 2 metode'
+                        : mixedDiff > 0
+                        ? `Kurang ${formatRupiah(mixedDiff)}`
+                        : `Lebih ${formatRupiah(Math.abs(mixedDiff))}`}
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {paymentModal.error && (
+                <div className="alert alert-error" style={{ marginBottom: '0.75rem' }}>
+                  {paymentModal.error}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.75rem' }}>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={updatingTabId === order.id}
+                  onClick={() => setPaymentModal(null)}
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-ready"
+                  disabled={updatingTabId === order.id || !isMixedReady}
+                >
+                  {updatingTabId === order.id ? 'Menyimpan...' : 'Konfirmasi Tutup Tab'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 }

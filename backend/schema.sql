@@ -28,8 +28,13 @@ CREATE TABLE IF NOT EXISTS orders (
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS daily_number INTEGER;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS tab_status VARCHAR(10) NOT NULL DEFAULT 'open';
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20);
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_breakdown JSONB;
 ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_tab_status_check;
 ALTER TABLE orders ADD CONSTRAINT orders_tab_status_check CHECK (tab_status IN ('open', 'closed', 'cancelled'));
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_method_check;
+ALTER TABLE orders ADD CONSTRAINT orders_payment_method_check
+    CHECK (payment_method IS NULL OR payment_method IN ('qris', 'debit', 'cash', 'gopay', 'shopeepay', 'mixed'));
 
 CREATE TABLE IF NOT EXISTS order_tickets (
     id SERIAL PRIMARY KEY,

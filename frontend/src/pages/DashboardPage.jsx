@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  PAYMENT_METHODS,
   fetchMenu,
   fetchOrders,
   fetchOrderStats,
   fetchSettings,
+  formatPaymentSummary,
   formatRupiah,
   formatTableLabel,
   formatTime,
@@ -294,6 +296,11 @@ export default function DashboardPage() {
               </div>
               <div style={{ fontSize: '0.85rem', color: 'var(--muted)', marginBottom: '0.75rem' }}>
                 Pelanggan: <strong>{order.customer_name || '-'}</strong>
+                {order.payment_method && (
+                  <div style={{ color: '#065f46', marginTop: '0.2rem' }}>
+                    Bayar: <strong>{formatPaymentSummary(order)}</strong>
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
@@ -401,6 +408,45 @@ export default function DashboardPage() {
           <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
             {statsData?.open_tabs_count || 0} tab masih terbuka
           </div>
+        </div>
+      </div>
+
+      <div className="card" style={{ marginBottom: '1rem' }}>
+        <h3 style={{ marginTop: 0, fontSize: '1.05rem' }}>Rincian Metode Pembayaran (Closed Tab)</h3>
+        <div style={{ overflowX: 'auto' }}>
+          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.92rem' }}>
+            <thead>
+              <tr style={{ borderBottom: '2px solid var(--border)', textAlign: 'left' }}>
+                <th style={{ padding: '0.5rem 0.4rem' }}>Metode</th>
+                <th style={{ padding: '0.5rem 0.4rem', textAlign: 'right' }}>Hari Ini</th>
+                <th style={{ padding: '0.5rem 0.4rem', textAlign: 'right' }}>Bulan Ini</th>
+              </tr>
+            </thead>
+            <tbody>
+              {PAYMENT_METHODS.map((m) => (
+                <tr key={m.key} style={{ borderBottom: '1px solid var(--border)' }}>
+                  <td style={{ padding: '0.5rem 0.4rem', fontWeight: 600 }}>{m.label}</td>
+                  <td className="mono-num" style={{ padding: '0.5rem 0.4rem', textAlign: 'right', fontWeight: 600 }}>
+                    {formatRupiah(statsData?.payment_summary_today?.[m.key] || 0)}
+                  </td>
+                  <td className="mono-num" style={{ padding: '0.5rem 0.4rem', textAlign: 'right', fontWeight: 600 }}>
+                    {formatRupiah(statsData?.payment_summary_month?.[m.key] || 0)}
+                  </td>
+                </tr>
+              ))}
+              {(statsData?.payment_summary_today?.unspecified > 0 || statsData?.payment_summary_month?.unspecified > 0) && (
+                <tr style={{ borderBottom: '1px solid var(--border)', color: 'var(--muted)' }}>
+                  <td style={{ padding: '0.5rem 0.4rem' }}>Belum Tercatat (Data Lama)</td>
+                  <td className="mono-num" style={{ padding: '0.5rem 0.4rem', textAlign: 'right' }}>
+                    {formatRupiah(statsData?.payment_summary_today?.unspecified || 0)}
+                  </td>
+                  <td className="mono-num" style={{ padding: '0.5rem 0.4rem', textAlign: 'right' }}>
+                    {formatRupiah(statsData?.payment_summary_month?.unspecified || 0)}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
