@@ -69,11 +69,10 @@ router.get('/', async (req, res, next) => {
     }
 
     const params = [];
-    // Hanya tiket dari Open Tab atau yang dibuat hari ini (Asia/Jakarta) agar antrean tidak terus membesar
+    // Hanya tiket dari Open Tab atau yang dibuat pada hari operasional ini agar antrean tidak terus membesar
     const conditions = [
       "o.tab_status <> 'cancelled'",
-      `(o.tab_status = 'open'
-        OR (t.created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date)`,
+      `(o.tab_status = 'open' OR business_date(t.created_at) = business_date(NOW()))`,
     ];
     if (station) {
       params.push(station);

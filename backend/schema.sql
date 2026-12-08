@@ -69,3 +69,22 @@ CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_order_tickets_station_created_at ON order_tickets(station, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_ticket_id ON order_items(ticket_id);
+
+-- Pengaturan aplikasi (key-value), diubah manager lewat Dashboard
+CREATE TABLE IF NOT EXISTS app_settings (
+    key VARCHAR(50) PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Jam tutup buku (menit sejak 00:00 WIB). 0 = pergantian hari tepat jam 00:00.
+INSERT INTO app_settings (key, value) VALUES ('day_cutoff_minutes', '0')
+ON CONFLICT (key) DO NOTHING;
+
+-- Tanggal hari operasional (WIB) untuk sebuah timestamp, memperhitungkan jam tutup buku.
+-- Contoh: jam tutup buku 03:00, transaksi 8 Des 01:30 WIB -> hari operasional 7 Des.
+CREATE OR REPLACE FUNCTION business_date(ts TIMESTAMPTZ) RETURNS DATE AS $$
+    SELECT ((ts AT TIME ZONE 'Asia/Jakarta')
+            - make_interval(mins => COALESCE(
+                (SELECT value::int FROM app_settings WHERE key = 'day_cutoff_minutes'), 0)))::date
+$$ LANGUAGE sql STABLE;

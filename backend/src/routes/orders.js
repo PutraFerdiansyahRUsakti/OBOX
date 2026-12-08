@@ -261,13 +261,13 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       }
       createdOrder = existingOrderRes.rows[0];
     } else {
-      // 1. Hitung nomor urut harian (reset ke 1 setiap ganti tanggal di Asia/Jakarta).
+      // 1. Hitung nomor urut harian (reset ke 1 setiap ganti hari operasional, sesuai jam tutup buku).
       // Advisory lock mencegah 2 pesanan bersamaan mendapat nomor yang sama.
       await client.query("SELECT pg_advisory_xact_lock(hashtext('orders_daily_number'))");
       const dailyRes = await client.query(
         `SELECT COALESCE(MAX(daily_number), 0) + 1 AS next_num
          FROM orders
-         WHERE (created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date`
+         WHERE business_date(created_at) = business_date(NOW())`
       );
       const dailyNumber = dailyRes.rows[0].next_num;
 
@@ -362,32 +362,36 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
 /**
  * GET /api/orders/stats
  * Ringkasan rekap penghasilan kotor (Closed Tab) & tagihan berjalan (Open Tab) + top 5 menu bulan ini.
+ * Closed Tab dihitung berdasarkan waktu ditutup (closed_at) pada hari operasional,
+ * yaitu memperhitungkan jam tutup buku di app_settings.
  */
 router.get('/stats', requireRoles('manager'), async (req, res, next) => {
   try {
     const summaryRes = await pool.query(
-      `SELECT
+      `WITH today AS (SELECT business_date(NOW()) AS d)
+       SELECT
          COUNT(DISTINCT CASE
            WHEN o.tab_status = 'closed'
-            AND (o.created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date
+            AND business_date(COALESCE(o.closed_at, o.created_at)) = today.d
            THEN o.id END)::int AS orders_today,
          COUNT(DISTINCT CASE
            WHEN o.tab_status = 'closed'
-            AND date_trunc('month', o.created_at AT TIME ZONE 'Asia/Jakarta') = date_trunc('month', NOW() AT TIME ZONE 'Asia/Jakarta')
+            AND date_trunc('month', business_date(COALESCE(o.closed_at, o.created_at))) = date_trunc('month', today.d)
            THEN o.id END)::int AS orders_month,
          COALESCE(SUM(CASE
            WHEN o.tab_status = 'closed'
-            AND (o.created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date
+            AND business_date(COALESCE(o.closed_at, o.created_at)) = today.d
            THEN oi.quantity * COALESCE(oi.unit_price, m.price) ELSE 0 END), 0)::bigint AS gross_revenue_today,
          COALESCE(SUM(CASE
            WHEN o.tab_status = 'closed'
-            AND date_trunc('month', o.created_at AT TIME ZONE 'Asia/Jakarta') = date_trunc('month', NOW() AT TIME ZONE 'Asia/Jakarta')
+            AND date_trunc('month', business_date(COALESCE(o.closed_at, o.created_at))) = date_trunc('month', today.d)
            THEN oi.quantity * COALESCE(oi.unit_price, m.price) ELSE 0 END), 0)::bigint AS gross_revenue_month,
          COUNT(DISTINCT CASE WHEN o.tab_status = 'open' THEN o.id END)::int AS open_tabs_count,
          COALESCE(SUM(CASE
            WHEN o.tab_status = 'open'
            THEN oi.quantity * COALESCE(oi.unit_price, m.price) ELSE 0 END), 0)::bigint AS open_tabs_revenue
        FROM orders o
+       CROSS JOIN today
        LEFT JOIN order_items oi ON oi.order_id = o.id
        LEFT JOIN menu_items m ON m.id = oi.menu_item_id`
     );
@@ -404,7 +408,7 @@ router.get('/stats', requireRoles('manager'), async (req, res, next) => {
        JOIN orders o ON o.id = oi.order_id
        JOIN menu_items m ON m.id = oi.menu_item_id
        WHERE o.tab_status = 'closed'
-         AND date_trunc('month', o.created_at AT TIME ZONE 'Asia/Jakarta') = date_trunc('month', NOW() AT TIME ZONE 'Asia/Jakarta')
+         AND date_trunc('month', business_date(COALESCE(o.closed_at, o.created_at))) = date_trunc('month', business_date(NOW()))
        GROUP BY m.id
        ORDER BY total_qty DESC, total_revenue DESC
        LIMIT 5`
@@ -588,7 +592,7 @@ router.delete('/:orderId/items/:itemId', requireRoles('kasir', 'manager'), async
 /**
  * GET /api/orders
  * Mengambil seluruh pesanan beserta tiket dan item-nya, diurutkan FIFO (created_at ASC).
- * Hanya Open Tab + pesanan yang dibuat/ditutup hari ini (Asia/Jakarta).
+ * Hanya Open Tab + pesanan yang dibuat/ditutup pada hari operasional ini (lihat jam tutup buku).
  * Mendukung filter opsional ?tab_status=open|closed|cancelled.
  */
 router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
@@ -598,12 +602,12 @@ router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       return res.status(400).json({ error: "Parameter tab_status harus 'open', 'closed', atau 'cancelled'." });
     }
 
-    // Batasi ke Open Tab + pesanan yang dibuat/ditutup hari ini (Asia/Jakarta) agar
+    // Batasi ke Open Tab + pesanan yang dibuat/ditutup pada hari operasional ini agar
     // payload polling tidak terus membesar. Rekap lengkap tetap dihitung di /stats.
     const params = [];
     const conditions = [
       `(o.tab_status = 'open'
-        OR (COALESCE(o.closed_at, o.created_at) AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date)`,
+        OR business_date(COALESCE(o.closed_at, o.created_at)) = business_date(NOW()))`,
     ];
     if (tabStatus) {
       params.push(tabStatus);

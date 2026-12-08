@@ -3,8 +3,10 @@ import {
   fetchMenu,
   fetchOrders,
   fetchOrderStats,
+  fetchSettings,
   formatRupiah,
   formatTime,
+  updateDayCutoff,
   updateMenuPhoto,
 } from '../api';
 import { createRoomSocket } from '../socket';
@@ -33,6 +35,17 @@ function compressImageToDataUrl(file, maxWidth = 360, quality = 0.75) {
   });
 }
 
+function formatBusinessDate(isoDate) {
+  if (!isoDate) return '-';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+}
+
 const STATUS_BADGE = {
   Pending: 'badge-Pending',
   Cooking: 'badge-Cooking',
@@ -49,6 +62,20 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
+  const [settings, setSettings] = useState(null);
+  const [cutoffInput, setCutoffInput] = useState('00:00');
+  const [cutoffSaving, setCutoffSaving] = useState(false);
+  const [cutoffMessage, setCutoffMessage] = useState('');
+  const [cutoffError, setCutoffError] = useState('');
+
+  useEffect(() => {
+    fetchSettings()
+      .then((data) => {
+        setSettings(data);
+        setCutoffInput(data.day_cutoff);
+      })
+      .catch((err) => setCutoffError(err.message));
+  }, []);
 
   // Menu (berisi foto base64) cukup dimuat sekali, jangan ikut polling 3 detik.
   useEffect(() => {
@@ -140,6 +167,24 @@ export default function DashboardPage() {
       (m) => m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q)
     );
   }, [menuList, menuSearch]);
+
+  async function handleCutoffSubmit(event) {
+    event.preventDefault();
+    setCutoffSaving(true);
+    setCutoffMessage('');
+    setCutoffError('');
+    try {
+      const data = await updateDayCutoff(cutoffInput);
+      setSettings(data);
+      setCutoffInput(data.day_cutoff);
+      setCutoffMessage(`Jam tutup buku disimpan: ${data.day_cutoff} WIB.`);
+      loadAll();
+    } catch (err) {
+      setCutoffError(err.message);
+    } finally {
+      setCutoffSaving(false);
+    }
+  }
 
   async function handlePhotoUpload(menuItem, file) {
     if (!file) return;
@@ -290,6 +335,41 @@ export default function DashboardPage() {
       <h2 style={{ fontSize: '1.25rem', marginBottom: '0.75rem' }}>
         Rekap Penghasilan (Closed Tab) &amp; Penjualan Bulan Ini
       </h2>
+
+      <form className="card" onSubmit={handleCutoffSubmit} style={{ marginBottom: '1rem' }}>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '0.75rem' }}>
+          <div style={{ flex: '1 1 260px' }}>
+            <label htmlFor="day-cutoff" style={{ display: 'block', fontWeight: 700, fontSize: '0.92rem' }}>
+              Jam Tutup Buku (WIB)
+            </label>
+            <div style={{ fontSize: '0.8rem', color: 'var(--muted)', margin: '0.2rem 0 0.45rem' }}>
+              Tab yang ditutup sebelum jam ini masuk rekap hari sebelumnya, dan nomor antrean direset di jam ini.
+              Contoh: kafe buka sampai 01:00, atur ke 03:00.
+            </div>
+            <input
+              id="day-cutoff"
+              type="time"
+              className="input"
+              style={{ maxWidth: '160px' }}
+              value={cutoffInput}
+              onChange={(e) => setCutoffInput(e.target.value)}
+              required
+            />
+          </div>
+          <button
+            type="submit"
+            className="btn btn-primary"
+            disabled={cutoffSaving || !settings || cutoffInput === settings.day_cutoff}
+          >
+            {cutoffSaving ? 'Menyimpan...' : 'Simpan Jam Tutup Buku'}
+          </button>
+        </div>
+        <div style={{ fontSize: '0.82rem', color: 'var(--muted)', marginTop: '0.6rem' }}>
+          Hari operasional saat ini: <strong>{formatBusinessDate(settings?.business_date)}</strong>
+        </div>
+        {cutoffMessage && <div className="alert alert-success" style={{ marginTop: '0.6rem', marginBottom: 0 }}>{cutoffMessage}</div>}
+        {cutoffError && <div className="alert alert-error" style={{ marginTop: '0.6rem', marginBottom: 0 }}>{cutoffError}</div>}
+      </form>
 
       <div className="grid-stats">
         <div className="card">

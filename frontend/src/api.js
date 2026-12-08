@@ -135,6 +135,17 @@ export function estimateOrderTime(items) {
   });
 }
 
+export function fetchSettings() {
+  return request('/api/settings');
+}
+
+export function updateDayCutoff(dayCutoff) {
+  return request('/api/settings/day-cutoff', {
+    method: 'PUT',
+    body: JSON.stringify({ day_cutoff: dayCutoff }),
+  });
+}
+
 export function formatRupiah(amount) {
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',

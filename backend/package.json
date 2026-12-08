@@ -4,7 +4,7 @@
   "description": "Backend API untuk Order & Kitchen Display System OrangeBox Food Corner",
   "main": "src/index.js",
   "scripts": {
-    "build": "node --check src/env.js && node --check src/db.js && node --check src/middleware/auth.js && node --check src/routes/auth.js && node --check src/routes/menu.js && node --check src/routes/orders.js && node --check src/routes/tickets.js && node --check src/routes/estimate.js && node --check src/index.js",
+    "build": "node --check src/env.js && node --check src/db.js && node --check src/middleware/auth.js && node --check src/routes/auth.js && node --check src/routes/menu.js && node --check src/routes/orders.js && node --check src/routes/tickets.js && node --check src/routes/estimate.js && node --check src/routes/settings.js && node --check src/index.js",
     "start": "node src/index.js",
     "dev": "node --watch src/index.js",
     "migrate": "node scripts/migrate.js",
