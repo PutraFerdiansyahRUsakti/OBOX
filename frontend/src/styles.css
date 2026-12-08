@@ -467,6 +467,15 @@ button:disabled {
   gap: 0.8rem;
 }
 
+@media (min-width: 601px) {
+  .menu-grid-scroll {
+    max-height: clamp(380px, calc(100vh - 19rem), 740px);
+    overflow-y: auto;
+    padding-right: 0.4rem;
+    scrollbar-gutter: stable;
+  }
+}
+
 .menu-card {
   background: var(--surface);
   border: 1px solid var(--border);

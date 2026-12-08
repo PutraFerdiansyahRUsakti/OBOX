@@ -601,7 +601,7 @@ export default function OrderPage() {
       {activeView === 'order' && (
         <div className="grid-order">
         {/* Kiri: Daftar Menu */}
-        <div className="card">
+        <div className="card menu-panel">
           <label htmlFor="menu-search" className="sr-only">
             Cari menu
           </label>
@@ -633,7 +633,8 @@ export default function OrderPage() {
           {loadingMenu ? (
             <p style={{ color: 'var(--muted)' }}>Memuat daftar menu...</p>
           ) : (
-            <div className="menu-grid">
+            <div className="menu-grid-scroll">
+              <div className="menu-grid">
               {filteredMenu.map((item) => {
                 const qty = getMenuTotalQty(item.id);
                 return (
@@ -700,6 +701,7 @@ export default function OrderPage() {
                   </div>
                 );
               })}
+              </div>
             </div>
           )}
         </div>
