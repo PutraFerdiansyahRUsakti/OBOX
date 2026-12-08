@@ -215,6 +215,10 @@ router.patch('/serve-all', requireRoles('kasir', 'manager'), async (req, res, ne
        SET served_at = NOW()
        WHERE status = 'Ready to Serve' AND served_at IS NULL`
     );
+    const io = req.app.get('io');
+    if (io) {
+      io.to('waiter').to('kitchen').to('bar').to('dashboard').emit('order:updated', { served_all: true });
+    }
     return res.json({ ok: true });
   } catch (err) {
     return next(err);

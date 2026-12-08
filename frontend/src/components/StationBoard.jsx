@@ -9,6 +9,12 @@ const STATUS_BADGE = {
   'Ready to Serve': 'badge-Ready',
 };
 
+const STATUS_CARD_CLASS = {
+  Pending: 'ticket-Pending',
+  Cooking: 'ticket-Cooking',
+  'Ready to Serve': 'ticket-Ready',
+};
+
 export default function StationBoard({ station, title, actionCookingLabel }) {
   const { showToast } = useToast();
   const [tickets, setTickets] = useState([]);
@@ -82,6 +88,10 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
       setTickets((prev) =>
         prev.map((t) => (t.id === updatedTicket.id ? updatedTicket : t))
       );
+    });
+
+    socket.on('order:updated', () => {
+      loadTickets();
     });
 
     socket.on('order:tab_updated', () => {
@@ -183,14 +193,18 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
       ) : (
         <div className="grid-tickets">
           {visibleTickets.map((ticket, index) => (
-            <div key={ticket.id} className="card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.75rem' }}>
+            <div
+              key={ticket.id}
+              className={`card ticket-card ${STATUS_CARD_CLASS[ticket.status] || ''}`}
+              style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.75rem' }}
+            >
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                   <span className="mono-num" style={{ fontWeight: 800, fontSize: '1.1rem' }}>
                     #{index + 1} &bull; {formatTableLabel(ticket.table_number)}
                   </span>
                   <span className={`badge ${STATUS_BADGE[ticket.status] || ''}`}>
-                    {ticket.status}
+                    {ticket.served_at ? 'Sudah Diantar' : ticket.status}
                   </span>
                 </div>
 

@@ -37,8 +37,8 @@ export default function LoginPage({ onLoginSuccess }) {
   }
 
   return (
-    <div className="container" style={{ maxWidth: '440px', marginTop: '2.5rem' }}>
-      <form className="card card-elevated" onSubmit={handleSubmit}>
+    <div className="login-shell">
+      <form className="card card-elevated login-card" onSubmit={handleSubmit}>
         <div style={{ textAlign: 'center', marginBottom: '1.1rem' }}>
           <img
             src="/logo-orangebox-circle.png"

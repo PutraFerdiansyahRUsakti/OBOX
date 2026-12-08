@@ -10,10 +10,10 @@ import {
 } from '../sound';
 
 const NAV_ITEMS = [
-  { to: '/order', label: 'Order (Waiter/Kasir)', roles: ['kasir', 'manager'] },
-  { to: '/kitchen', label: 'Kitchen (Makanan)', roles: ['kitchen', 'manager'] },
-  { to: '/bar', label: 'Bar (Minuman)', roles: ['kasir', 'manager'] },
-  { to: '/dashboard', label: 'Dashboard Manager', roles: ['manager'] },
+  { to: '/order', label: 'Order / Kasir', roles: ['kasir', 'manager'] },
+  { to: '/kitchen', label: 'Kitchen', roles: ['kitchen', 'manager'] },
+  { to: '/bar', label: 'Bar', roles: ['kasir', 'manager'] },
+  { to: '/dashboard', label: 'Dashboard', roles: ['manager'] },
 ];
 
 export default function Navbar({ user, onLogout }) {
@@ -131,7 +131,7 @@ export default function Navbar({ user, onLogout }) {
             </button>
             {user && (
               <>
-                <span style={{ fontSize: '0.82rem', color: 'var(--muted)', fontWeight: 600 }}>
+                <span className="user-pill">
                   {user.display_name}
                 </span>
                 <button

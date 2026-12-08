@@ -772,6 +772,7 @@ router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
                'id', t.id,
                'station', t.station,
                'status', t.status,
+               'served_at', t.served_at,
                'created_at', t.created_at,
                'items', COALESCE(t_items.items, '[]'::json)
              )

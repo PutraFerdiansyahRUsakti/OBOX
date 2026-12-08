@@ -190,6 +190,7 @@ export default function OrderPage() {
     setReadyKitchenTickets((prev) => prev.filter((t) => t.id !== ticket.id));
     try {
       await markTicketServed(ticket.id);
+      loadOrderTabs();
     } catch (err) {
       showToast({ type: 'error', title: 'Gagal Memperbarui', message: err.message, sound: true });
       loadReadyKitchenTickets();
@@ -200,6 +201,7 @@ export default function OrderPage() {
     setReadyKitchenTickets([]);
     try {
       await markAllTicketsServed();
+      loadOrderTabs();
     } catch (err) {
       showToast({ type: 'error', title: 'Gagal Memperbarui', message: err.message, sound: true });
       loadReadyKitchenTickets();
@@ -982,7 +984,19 @@ export default function OrderPage() {
                           <span className={`badge ${t.station === 'kitchen' ? 'badge-kitchen' : 'badge-bar'}`}>
                             {t.station === 'kitchen' ? 'Kitchen' : 'Bar'} #{t.id}
                           </span>
-                          <span style={{ fontWeight: 600, color: 'var(--muted)' }}>{t.status}</span>
+                          <span
+                            className={`badge ${
+                              t.served_at
+                                ? 'badge-Ready'
+                                : t.status === 'Pending'
+                                ? 'badge-Pending'
+                                : t.status === 'Cooking'
+                                ? 'badge-Cooking'
+                                : 'badge-Ready'
+                            }`}
+                          >
+                            {t.served_at ? 'Sudah Diantar' : t.status}
+                          </span>
                         </div>
                         <ul style={{ margin: 0, paddingLeft: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.28rem' }}>
                           {(t.items || []).map((it) => (

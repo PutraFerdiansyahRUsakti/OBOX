@@ -243,21 +243,21 @@ export default function DashboardPage() {
       {error && <div className="alert alert-error">{error}</div>}
 
       <div className="grid-stats">
-        <div className="card">
+        <div className="card stat-card">
           <div style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>Pesanan Hari Ini &amp; Open Tab</div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 800 }}>{queueStats.totalOrders}</div>
+          <div className="mono-num" style={{ fontSize: '1.85rem', fontWeight: 800 }}>{queueStats.totalOrders}</div>
         </div>
-        <div className="card">
+        <div className="card stat-card stat-card-orange">
           <div style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>Antrean Kitchen Aktif</div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#9a3412' }}>{queueStats.kitchenActive}</div>
+          <div className="mono-num" style={{ fontSize: '1.85rem', fontWeight: 800, color: '#9a3412' }}>{queueStats.kitchenActive}</div>
         </div>
-        <div className="card">
+        <div className="card stat-card stat-card-teal">
           <div style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>Antrean Bar Aktif</div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#075985' }}>{queueStats.barActive}</div>
+          <div className="mono-num" style={{ fontSize: '1.85rem', fontWeight: 800, color: '#0f766e' }}>{queueStats.barActive}</div>
         </div>
-        <div className="card">
+        <div className="card stat-card stat-card-green">
           <div style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>Tiket Ready to Serve</div>
-          <div style={{ fontSize: '1.75rem', fontWeight: 800, color: '#065f46' }}>{queueStats.readyCount}</div>
+          <div className="mono-num" style={{ fontSize: '1.85rem', fontWeight: 800, color: '#065f46' }}>{queueStats.readyCount}</div>
         </div>
       </div>
 
@@ -318,7 +318,7 @@ export default function DashboardPage() {
                         {ticket.station === 'kitchen' ? 'Kitchen' : 'Bar'} #{ticket.id}
                       </span>
                       <span className={`badge ${STATUS_BADGE[ticket.status] || ''}`}>
-                        {ticket.status}
+                        {ticket.served_at ? 'Sudah Diantar' : ticket.status}
                       </span>
                     </div>
                     <ul style={{ margin: 0, paddingLeft: '1.1rem', fontSize: '0.88rem' }}>
@@ -382,27 +382,27 @@ export default function DashboardPage() {
       </form>
 
       <div className="grid-stats">
-        <div className="card">
+        <div className="card stat-card stat-card-green">
           <div style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>Rekap Kotor Hari Ini (Closed Tab)</div>
-          <div className="mono-num" style={{ fontSize: '1.5rem', fontWeight: 800, color: '#047857' }}>
+          <div className="mono-num" style={{ fontSize: '1.55rem', fontWeight: 800, color: '#047857' }}>
             {formatRupiah(statsData?.gross_revenue_today || 0)}
           </div>
           <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
             {statsData?.orders_today || 0} tab selesai hari ini
           </div>
         </div>
-        <div className="card">
+        <div className="card stat-card stat-card-orange">
           <div style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>Rekap Kotor Bulan Ini (Closed Tab)</div>
-          <div className="mono-num" style={{ fontSize: '1.5rem', fontWeight: 800, color: 'var(--primary-ink)' }}>
+          <div className="mono-num" style={{ fontSize: '1.55rem', fontWeight: 800, color: 'var(--primary-ink)' }}>
             {formatRupiah(statsData?.gross_revenue_month || 0)}
           </div>
           <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
             {statsData?.orders_month || 0} tab selesai bulan ini
           </div>
         </div>
-        <div className="card">
+        <div className="card stat-card stat-card-blue">
           <div style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>Tagihan Berjalan (Open Tab)</div>
-          <div className="mono-num" style={{ fontSize: '1.5rem', fontWeight: 800, color: '#1e40af' }}>
+          <div className="mono-num" style={{ fontSize: '1.55rem', fontWeight: 800, color: '#1e40af' }}>
             {formatRupiah(statsData?.open_tabs_revenue || 0)}
           </div>
           <div style={{ fontSize: '0.8rem', color: 'var(--muted)', marginTop: '0.2rem' }}>
@@ -411,83 +411,86 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <div className="card" style={{ marginBottom: '1rem' }}>
-        <h3 style={{ marginTop: 0, fontSize: '1.05rem' }}>Rincian Metode Pembayaran (Closed Tab)</h3>
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.92rem' }}>
-            <thead>
-              <tr style={{ borderBottom: '2px solid var(--border)', textAlign: 'left' }}>
-                <th style={{ padding: '0.5rem 0.4rem' }}>Metode</th>
-                <th style={{ padding: '0.5rem 0.4rem', textAlign: 'right' }}>Hari Ini</th>
-                <th style={{ padding: '0.5rem 0.4rem', textAlign: 'right' }}>Bulan Ini</th>
-              </tr>
-            </thead>
-            <tbody>
-              {PAYMENT_METHODS.map((m) => (
-                <tr key={m.key} style={{ borderBottom: '1px solid var(--border)' }}>
-                  <td style={{ padding: '0.5rem 0.4rem', fontWeight: 600 }}>{m.label}</td>
-                  <td className="mono-num" style={{ padding: '0.5rem 0.4rem', textAlign: 'right', fontWeight: 600 }}>
-                    {formatRupiah(statsData?.payment_summary_today?.[m.key] || 0)}
-                  </td>
-                  <td className="mono-num" style={{ padding: '0.5rem 0.4rem', textAlign: 'right', fontWeight: 600 }}>
-                    {formatRupiah(statsData?.payment_summary_month?.[m.key] || 0)}
-                  </td>
-                </tr>
-              ))}
-              {(statsData?.payment_summary_today?.unspecified > 0 || statsData?.payment_summary_month?.unspecified > 0) && (
-                <tr style={{ borderBottom: '1px solid var(--border)', color: 'var(--muted)' }}>
-                  <td style={{ padding: '0.5rem 0.4rem' }}>Belum Tercatat (Data Lama)</td>
-                  <td className="mono-num" style={{ padding: '0.5rem 0.4rem', textAlign: 'right' }}>
-                    {formatRupiah(statsData?.payment_summary_today?.unspecified || 0)}
-                  </td>
-                  <td className="mono-num" style={{ padding: '0.5rem 0.4rem', textAlign: 'right' }}>
-                    {formatRupiah(statsData?.payment_summary_month?.unspecified || 0)}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div className="card">
-        <h3 style={{ marginTop: 0, fontSize: '1.05rem' }}>Menu Paling Sering Dipesan Bulan Ini (Top 5)</h3>
-        {!statsData?.top_menu_month?.length ? (
-          <p style={{ color: 'var(--muted)', margin: 0 }}>Belum ada data penjualan bulan ini.</p>
-        ) : (
+      <div className="dashboard-analytics-grid">
+        <div className="card">
+          <h3 style={{ marginTop: 0, fontSize: '1.05rem' }}>Rincian Metode Pembayaran (Closed Tab)</h3>
           <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.92rem' }}>
+            <table className="data-table">
               <thead>
-                <tr style={{ borderBottom: '2px solid var(--border)', textAlign: 'left' }}>
-                  <th style={{ padding: '0.55rem 0.4rem' }}>#</th>
-                  <th style={{ padding: '0.55rem 0.4rem' }}>Menu</th>
-                  <th style={{ padding: '0.55rem 0.4rem' }}>Kategori</th>
-                  <th style={{ padding: '0.55rem 0.4rem' }}>Stasiun</th>
-                  <th style={{ padding: '0.55rem 0.4rem', textAlign: 'right' }}>Terjual</th>
-                  <th style={{ padding: '0.55rem 0.4rem', textAlign: 'right' }}>Total Kotor</th>
+                <tr style={{ textAlign: 'left' }}>
+                  <th>Metode</th>
+                  <th style={{ textAlign: 'right' }}>Hari Ini</th>
+                  <th style={{ textAlign: 'right' }}>Bulan Ini</th>
                 </tr>
               </thead>
               <tbody>
-                {statsData.top_menu_month.map((item, idx) => (
-                  <tr key={item.menu_item_id} style={{ borderBottom: '1px solid var(--border)' }}>
-                    <td style={{ padding: '0.55rem 0.4rem', fontWeight: 700 }}>{idx + 1}</td>
-                    <td style={{ padding: '0.55rem 0.4rem', fontWeight: 600 }}>{item.name}</td>
-                    <td style={{ padding: '0.55rem 0.4rem', color: 'var(--muted)' }}>{item.category}</td>
-                    <td style={{ padding: '0.55rem 0.4rem' }}>
-                      <span className={`badge ${item.station === 'kitchen' ? 'badge-kitchen' : 'badge-bar'}`}>
-                        {item.station === 'kitchen' ? 'Kitchen' : 'Bar'}
-                      </span>
+                {PAYMENT_METHODS.map((m) => (
+                  <tr key={m.key}>
+                    <td style={{ fontWeight: 600 }}>{m.label}</td>
+                    <td className="mono-num" style={{ textAlign: 'right', fontWeight: 600 }}>
+                      {formatRupiah(statsData?.payment_summary_today?.[m.key] || 0)}
                     </td>
-                    <td style={{ padding: '0.55rem 0.4rem', textAlign: 'right', fontWeight: 700 }}>{item.total_qty}</td>
-                    <td style={{ padding: '0.55rem 0.4rem', textAlign: 'right', fontWeight: 600 }}>
-                      {formatRupiah(item.total_revenue)}
+                    <td className="mono-num" style={{ textAlign: 'right', fontWeight: 600 }}>
+                      {formatRupiah(statsData?.payment_summary_month?.[m.key] || 0)}
                     </td>
                   </tr>
                 ))}
+                {(statsData?.payment_summary_today?.unspecified > 0 || statsData?.payment_summary_month?.unspecified > 0) && (
+                  <tr style={{ color: 'var(--muted)' }}>
+                    <td>Belum Tercatat (Data Lama)</td>
+                    <td className="mono-num" style={{ textAlign: 'right' }}>
+                      {formatRupiah(statsData?.payment_summary_today?.unspecified || 0)}
+                    </td>
+                    <td className="mono-num" style={{ textAlign: 'right' }}>
+                      {formatRupiah(statsData?.payment_summary_month?.unspecified || 0)}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
-        )}
+        </div>
+
+        <div className="card">
+          <h3 style={{ marginTop: 0, fontSize: '1.05rem' }}>Menu Paling Sering Dipesan Bulan Ini (Top 5)</h3>
+          {!statsData?.top_menu_month?.length ? (
+            <p style={{ color: 'var(--muted)', margin: 0 }}>Belum ada data penjualan bulan ini.</p>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table className="data-table">
+                <thead>
+                  <tr style={{ textAlign: 'left' }}>
+                    <th>#</th>
+                    <th>Menu</th>
+                    <th>Stasiun</th>
+                    <th style={{ textAlign: 'right' }}>Terjual</th>
+                    <th style={{ textAlign: 'right' }}>Total Kotor</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {statsData.top_menu_month.map((item, idx) => (
+                    <tr key={item.menu_item_id}>
+                      <td className="mono-num" style={{ fontWeight: 700 }}>{idx + 1}</td>
+                      <td>
+                        <div style={{ fontWeight: 600 }}>{item.name}</div>
+                        <div style={{ fontSize: '0.76rem', color: 'var(--muted)' }}>{item.category}</div>
+                      </td>
+                      <td>
+                        <span className={`badge ${item.station === 'kitchen' ? 'badge-kitchen' : 'badge-bar'}`}>
+                          {item.station === 'kitchen' ? 'Kitchen' : 'Bar'}
+                        </span>
+                      </td>
+                      <td className="mono-num" style={{ textAlign: 'right', fontWeight: 700 }}>{item.total_qty}</td>
+                      <td className="mono-num" style={{ textAlign: 'right', fontWeight: 600 }}>
+                        {formatRupiah(item.total_revenue)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* Bagian Kelola Foto Menu (Khusus Manager) */}
