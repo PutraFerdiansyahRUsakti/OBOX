@@ -69,7 +69,12 @@ router.get('/', async (req, res, next) => {
     }
 
     const params = [];
-    const conditions = ["o.tab_status <> 'cancelled'"];
+    // Hanya tiket dari Open Tab atau yang dibuat hari ini (Asia/Jakarta) agar antrean tidak terus membesar
+    const conditions = [
+      "o.tab_status <> 'cancelled'",
+      `(o.tab_status = 'open'
+        OR (t.created_at AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date)`,
+    ];
     if (station) {
       params.push(station);
       conditions.push(`t.station = $${params.length}`);
@@ -96,7 +101,7 @@ router.get('/', async (req, res, next) => {
                'menu_item_id', oi.menu_item_id,
                'name', m.name,
                'category', m.category,
-               'price', m.price,
+               'price', COALESCE(oi.unit_price, m.price),
                'quantity', oi.quantity,
                'notes', oi.notes
              )
@@ -173,10 +178,16 @@ router.patch('/:id/status', async (req, res, next) => {
       });
     }
 
-    await pool.query('UPDATE order_tickets SET status = $1 WHERE id = $2', [
-      targetStatus,
-      ticketId,
-    ]);
+    // Atomic: hanya update jika status belum diubah oleh perangkat lain sejak dibaca
+    const updateRes = await pool.query(
+      'UPDATE order_tickets SET status = $1 WHERE id = $2 AND status = $3 RETURNING id',
+      [targetStatus, ticketId, currentStatus]
+    );
+    if (updateRes.rowCount === 0) {
+      return res.status(409).json({
+        error: 'Status tiket sudah diubah dari perangkat lain. Muat ulang daftar tiket.',
+      });
+    }
 
     const updatedTicket = await getTicketById(ticketId);
 

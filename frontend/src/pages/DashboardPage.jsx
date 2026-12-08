@@ -50,16 +50,21 @@ export default function DashboardPage() {
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
 
+  // Menu (berisi foto base64) cukup dimuat sekali, jangan ikut polling 3 detik.
+  useEffect(() => {
+    fetchMenu()
+      .then(setMenuList)
+      .catch((err) => setError(err.message));
+  }, []);
+
   const loadAll = useCallback(async () => {
     try {
-      const [ordersRes, salesRes, menuRes] = await Promise.all([
+      const [ordersRes, salesRes] = await Promise.all([
         fetchOrders(),
         fetchOrderStats(),
-        fetchMenu(),
       ]);
       setOrders(ordersRes);
       setStatsData(salesRes);
-      setMenuList(menuRes);
       setError('');
     } catch (err) {
       setError(err.message);
@@ -189,7 +194,7 @@ export default function DashboardPage() {
 
       <div className="grid-stats">
         <div className="card">
-          <div style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>Total Pesanan</div>
+          <div style={{ color: 'var(--muted)', fontSize: '0.85rem' }}>Pesanan Hari Ini &amp; Open Tab</div>
           <div style={{ fontSize: '1.75rem', fontWeight: 800 }}>{queueStats.totalOrders}</div>
         </div>
         <div className="card">

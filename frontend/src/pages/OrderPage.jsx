@@ -869,14 +869,14 @@ export default function OrderPage() {
               className={`chip ${tabFilter === 'closed' ? 'selected' : ''}`}
               onClick={() => setTabFilter('closed')}
             >
-              Closed Tab ({ordersTabList.filter((o) => o.tab_status === 'closed').length})
+              Closed Tab Hari Ini ({ordersTabList.filter((o) => o.tab_status === 'closed').length})
             </button>
             <button
               type="button"
               className={`chip ${tabFilter === 'cancelled' ? 'selected' : ''}`}
               onClick={() => setTabFilter('cancelled')}
             >
-              Dibatalkan ({ordersTabList.filter((o) => o.tab_status === 'cancelled').length})
+              Dibatalkan Hari Ini ({ordersTabList.filter((o) => o.tab_status === 'cancelled').length})
             </button>
           </div>
         </div>
@@ -888,8 +888,8 @@ export default function OrderPage() {
             {tabFilter === 'open'
               ? 'Belum ada Open Tab yang sedang berjalan.'
               : tabFilter === 'closed'
-              ? 'Belum ada Closed Tab yang sudah dibayar.'
-              : 'Belum ada pesanan yang dibatalkan.'}
+              ? 'Belum ada Closed Tab hari ini.'
+              : 'Belum ada pesanan yang dibatalkan hari ini.'}
           </div>
         ) : (
           <div className="grid-tickets">

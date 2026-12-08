@@ -114,7 +114,12 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
         : null,
   }));
 
-  const client = await pool.connect();
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (err) {
+    return next(err);
+  }
 
   try {
     await client.query('BEGIN');
@@ -256,7 +261,9 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       }
       createdOrder = existingOrderRes.rows[0];
     } else {
-      // 1. Hitung nomor urut harian (reset ke 1 setiap ganti tanggal di Asia/Jakarta)
+      // 1. Hitung nomor urut harian (reset ke 1 setiap ganti tanggal di Asia/Jakarta).
+      // Advisory lock mencegah 2 pesanan bersamaan mendapat nomor yang sama.
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('orders_daily_number'))");
       const dailyRes = await client.query(
         `SELECT COALESCE(MAX(daily_number), 0) + 1 AS next_num
          FROM orders
@@ -345,7 +352,7 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
 
     return res.status(201).json(payload);
   } catch (err) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     return next(err);
   } finally {
     client.release();
@@ -480,7 +487,13 @@ router.delete('/:orderId/items/:itemId', requireRoles('kasir', 'manager'), async
     return res.status(400).json({ error: 'Jumlah pembatalan harus bilangan bulat positif.' });
   }
 
-  const client = await pool.connect();
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (err) {
+    return next(err);
+  }
+
   try {
     await client.query('BEGIN');
 
@@ -565,7 +578,7 @@ router.delete('/:orderId/items/:itemId', requireRoles('kasir', 'manager'), async
       order_cancelled: orderCancelled,
     });
   } catch (err) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     return next(err);
   } finally {
     client.release();
@@ -575,6 +588,7 @@ router.delete('/:orderId/items/:itemId', requireRoles('kasir', 'manager'), async
 /**
  * GET /api/orders
  * Mengambil seluruh pesanan beserta tiket dan item-nya, diurutkan FIFO (created_at ASC).
+ * Hanya Open Tab + pesanan yang dibuat/ditutup hari ini (Asia/Jakarta).
  * Mendukung filter opsional ?tab_status=open|closed|cancelled.
  */
 router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
@@ -584,12 +598,18 @@ router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       return res.status(400).json({ error: "Parameter tab_status harus 'open', 'closed', atau 'cancelled'." });
     }
 
+    // Batasi ke Open Tab + pesanan yang dibuat/ditutup hari ini (Asia/Jakarta) agar
+    // payload polling tidak terus membesar. Rekap lengkap tetap dihitung di /stats.
     const params = [];
-    let whereClause = '';
+    const conditions = [
+      `(o.tab_status = 'open'
+        OR (COALESCE(o.closed_at, o.created_at) AT TIME ZONE 'Asia/Jakarta')::date = (NOW() AT TIME ZONE 'Asia/Jakarta')::date)`,
+    ];
     if (tabStatus) {
       params.push(tabStatus);
-      whereClause = 'WHERE o.tab_status = $1';
+      conditions.push(`o.tab_status = $${params.length}`);
     }
+    const whereClause = `WHERE ${conditions.join(' AND ')}`;
 
     const result = await pool.query(
       `SELECT
@@ -629,7 +649,7 @@ router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
              'menu_item_id', oi.menu_item_id,
              'name', m.name,
              'category', m.category,
-             'price', m.price,
+             'price', COALESCE(oi.unit_price, m.price),
              'station', m.station,
              'quantity', oi.quantity,
              'notes', oi.notes

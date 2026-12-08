@@ -115,6 +115,7 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
     } catch (err) {
       setError(err.message);
       showToast({ type: 'error', title: 'Gagal Mengubah Status', message: err.message, sound: true });
+      loadTickets();
     } finally {
       setUpdatingId(null);
     }
