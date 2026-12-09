@@ -15,6 +15,13 @@ const STATUS_CARD_CLASS = {
   'Ready to Serve': 'ticket-Ready',
 };
 
+function formatCountdownMMSS(totalSeconds) {
+  const abs = Math.abs(totalSeconds);
+  const mins = String(Math.floor(abs / 60)).padStart(2, '0');
+  const secs = String(abs % 60).padStart(2, '0');
+  return totalSeconds < 0 ? `+${mins}:${secs}` : `${mins}:${secs}`;
+}
+
 export default function StationBoard({ station, title, actionCookingLabel }) {
   const { showToast } = useToast();
   const [tickets, setTickets] = useState([]);
@@ -24,7 +31,13 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
   const [updatingId, setUpdatingId] = useState(null);
   const [filter, setFilter] = useState('active'); // 'active' | 'all' | 'Pending' | 'Cooking' | 'Ready to Serve'
   const [connected, setConnected] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const knownTicketIdsRef = useRef(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   const loadTickets = useCallback(async () => {
     try {
@@ -137,6 +150,21 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
     [tickets]
   );
 
+  const defaultEstMinutes = station === 'bar' ? 8 : 15;
+
+  const kpiCounts = useMemo(() => {
+    const pending = openTickets.filter((t) => t.status === 'Pending').length;
+    const cooking = openTickets.filter((t) => t.status === 'Cooking').length;
+    const ready = tickets.filter((t) => t.status === 'Ready to Serve' && !t.served_at).length;
+    const late = openTickets.filter((t) => {
+      if (t.status === 'Ready to Serve') return false;
+      const est = Number(t.estimated_minutes) > 0 ? Number(t.estimated_minutes) : defaultEstMinutes;
+      const targetTs = new Date(t.created_at).getTime() + est * 60000;
+      return nowMs > targetTs;
+    }).length;
+    return { pending, cooking, ready, late };
+  }, [openTickets, tickets, defaultEstMinutes, nowMs]);
+
   const visibleTickets = useMemo(() => {
     if (filter === 'all') return tickets;
     if (filter === 'active') return openTickets.filter((t) => t.status !== 'Ready to Serve');
@@ -160,6 +188,26 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
         <button type="button" className="btn btn-secondary" onClick={loadTickets} disabled={loading}>
           {loading ? 'Memuat...' : 'Muat Ulang'}
         </button>
+      </div>
+
+      {/* KPI Ringkasan Antrean (gaya UI-OBOX) */}
+      <div className="kds-kpi-grid">
+        <div className="kds-kpi-card">
+          <span className="kds-kpi-label">Antrean Pending</span>
+          <span className="kds-kpi-val">{kpiCounts.pending}</span>
+        </div>
+        <div className="kds-kpi-card highlight-orange">
+          <span className="kds-kpi-label">Sedang Diproses</span>
+          <span className="kds-kpi-val orange">{kpiCounts.cooking}</span>
+        </div>
+        <div className="kds-kpi-card">
+          <span className="kds-kpi-label">Siap Diantar</span>
+          <span className="kds-kpi-val emerald">{kpiCounts.ready}</span>
+        </div>
+        <div className="kds-kpi-card">
+          <span className="kds-kpi-label">Melewati Target</span>
+          <span className={`kds-kpi-val ${kpiCounts.late > 0 ? 'red' : ''}`}>{kpiCounts.late}</span>
+        </div>
       </div>
 
       <div className="table-chips" style={{ marginBottom: '1rem' }}>
@@ -192,67 +240,118 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
         </div>
       ) : (
         <div className="grid-tickets">
-          {visibleTickets.map((ticket, index) => (
-            <div
-              key={ticket.id}
-              className={`card ticket-card ${STATUS_CARD_CLASS[ticket.status] || ''}`}
-              style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.75rem' }}
-            >
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
-                  <span className="mono-num" style={{ fontWeight: 800, fontSize: '1.1rem' }}>
-                    #{index + 1} &bull; {formatTableLabel(ticket.table_number)}
-                  </span>
-                  <span className={`badge ${STATUS_BADGE[ticket.status] || ''}`}>
-                    {ticket.served_at ? 'Sudah Diantar' : ticket.status}
-                  </span>
-                </div>
+          {visibleTickets.map((ticket, index) => {
+            const estMinutes =
+              Number(ticket.estimated_minutes) > 0
+                ? Number(ticket.estimated_minutes)
+                : defaultEstMinutes;
+            const createdTs = new Date(ticket.created_at).getTime();
+            const targetTs = createdTs + estMinutes * 60000;
+            const remSec = Math.floor((targetTs - nowMs) / 1000);
+            const isReady = ticket.status === 'Ready to Serve';
+            const isLate = !isReady && remSec < 0;
+            const isNear = !isReady && remSec >= 0 && remSec <= (station === 'bar' ? 60 : 120);
 
-                <div style={{ fontSize: '0.85rem', color: 'var(--muted)', marginBottom: '0.75rem' }}>
-                  Order Harian #{ticket.daily_number || ticket.order_id} (Tiket #{ticket.id}) &bull; Pelanggan: <strong>{ticket.customer_name || '-'}</strong>
-                  <br />
-                  Masuk: {formatTime(ticket.created_at)}
-                </div>
+            let timerClass = '';
+            let timerCaption = 'Est. Selesai';
+            let timerDisplay = formatCountdownMMSS(remSec);
 
-                <ul style={{ listStyle: 'none', padding: 0, margin: 0, borderTop: '1px solid var(--border)' }}>
-                  {(ticket.items || []).map((item) => (
-                    <li
-                      key={item.id}
-                      style={{
-                        padding: '0.45rem 0',
-                        borderBottom: '1px solid var(--border)',
-                      }}
-                    >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
-                        <span>{item.name}</span>
-                        <span>x{item.quantity}</span>
+            if (isReady) {
+              timerClass = 'ready';
+              timerCaption = 'Status';
+              timerDisplay = ticket.served_at ? 'DIANTAR' : 'SIAP';
+            } else if (isLate) {
+              timerClass = 'late';
+              timerCaption = 'Lewat Target';
+            } else if (isNear) {
+              timerClass = 'warn';
+              timerCaption = 'Segera Siap';
+            }
+
+            const filledCount = ticket.served_at
+              ? 4
+              : ticket.status === 'Ready to Serve'
+              ? 3
+              : ticket.status === 'Cooking'
+              ? 2
+              : 1;
+            const segFillClass =
+              ticket.status === 'Ready to Serve'
+                ? 'filled-emerald'
+                : ticket.status === 'Cooking'
+                ? 'filled-orange'
+                : 'filled-amber';
+
+            return (
+              <div
+                key={ticket.id}
+                className={`card ticket-card ${STATUS_CARD_CLASS[ticket.status] || ''}`}
+                style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '0.75rem' }}
+              >
+                <div>
+                  <div className="kds-ticket-header">
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                        <span className="mono-num" style={{ fontWeight: 800, fontSize: '1.08rem' }}>
+                          #{index + 1} &bull; {formatTableLabel(ticket.table_number)}
+                        </span>
+                        <span className={`badge ${STATUS_BADGE[ticket.status] || ''}`}>
+                          {ticket.served_at ? 'Sudah Diantar' : ticket.status}
+                        </span>
                       </div>
-                      {item.notes && (
-                        <div style={{ fontSize: '0.82rem', color: '#b45309', background: '#fef3c7', padding: '0.2rem 0.45rem', borderRadius: '6px', marginTop: '0.25rem', display: 'inline-block' }}>
-                          Catatan: {item.notes}
-                        </div>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              </div>
 
-              {ticket.status !== 'Ready to Serve' && (
-                <button
-                  type="button"
-                  className={`btn ${ticket.status === 'Pending' ? 'btn-cooking' : 'btn-ready'}`}
-                  disabled={updatingId === ticket.id}
-                  onClick={() => handleAdvanceStatus(ticket)}
-                >
-                  {updatingId === ticket.id
-                    ? 'Memperbarui...'
-                    : ticket.status === 'Pending'
-                    ? actionCookingLabel
-                    : 'Tandai Ready to Serve'}
-                </button>
-              )}
-            </div>
-          ))}
+                      <div style={{ fontSize: '0.82rem', color: 'var(--muted)', marginTop: '0.28rem' }}>
+                        Order Harian #{ticket.daily_number || ticket.order_id} (Tiket #{ticket.id}) &bull;{' '}
+                        <strong>{ticket.customer_name || '-'}</strong>
+                      </div>
+                    </div>
+
+                    <div className="kds-timer-col">
+                      <span className="kds-timer-caption">{timerCaption}</span>
+                      <span className={`kds-timer-box ${timerClass}`}>{timerDisplay}</span>
+                      <span className="kds-target-text">
+                        Masuk {formatTime(ticket.created_at)} &bull; {estMinutes}m
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Progress bar 4-segmen */}
+                  <div className="kds-seg-bar" aria-label={`Progres status ${ticket.status}`}>
+                    {[0, 1, 2, 3].map((segIdx) => (
+                      <div key={segIdx} className={`kds-seg ${segIdx < filledCount ? segFillClass : ''}`} />
+                    ))}
+                  </div>
+
+                  <ul className="kds-items-list">
+                    {(ticket.items || []).map((item) => (
+                      <li key={item.id} className="kds-item-row">
+                        <span className="kds-qty-badge">{item.quantity}x</span>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>{item.name}</div>
+                          {item.notes && <div className="kds-item-note">Catatan: {item.notes}</div>}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+
+                {ticket.status !== 'Ready to Serve' && (
+                  <button
+                    type="button"
+                    className={`btn ${ticket.status === 'Pending' ? 'btn-cooking' : 'btn-ready'}`}
+                    disabled={updatingId === ticket.id}
+                    onClick={() => handleAdvanceStatus(ticket)}
+                  >
+                    {updatingId === ticket.id
+                      ? 'Memperbarui...'
+                      : ticket.status === 'Pending'
+                      ? actionCookingLabel
+                      : 'Tandai Ready to Serve'}
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
