@@ -34,10 +34,16 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const knownTicketIdsRef = useRef(null);
 
+  const hasAiEstimates = useMemo(
+    () => tickets.some((t) => Number(t.estimated_minutes) > 0),
+    [tickets]
+  );
+
   useEffect(() => {
+    if (!hasAiEstimates) return undefined;
     const timer = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [hasAiEstimates]);
 
   const loadTickets = useCallback(async () => {
     try {
@@ -150,20 +156,13 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
     [tickets]
   );
 
-  const defaultEstMinutes = station === 'bar' ? 8 : 15;
-
   const kpiCounts = useMemo(() => {
     const pending = openTickets.filter((t) => t.status === 'Pending').length;
     const cooking = openTickets.filter((t) => t.status === 'Cooking').length;
     const ready = tickets.filter((t) => t.status === 'Ready to Serve' && !t.served_at).length;
-    const late = openTickets.filter((t) => {
-      if (t.status === 'Ready to Serve') return false;
-      const est = Number(t.estimated_minutes) > 0 ? Number(t.estimated_minutes) : defaultEstMinutes;
-      const targetTs = new Date(t.created_at).getTime() + est * 60000;
-      return nowMs > targetTs;
-    }).length;
-    return { pending, cooking, ready, late };
-  }, [openTickets, tickets, defaultEstMinutes, nowMs]);
+    const activeTotal = pending + cooking;
+    return { pending, cooking, ready, activeTotal };
+  }, [openTickets, tickets]);
 
   const visibleTickets = useMemo(() => {
     if (filter === 'all') return tickets;
@@ -205,8 +204,8 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
           <span className="kds-kpi-val emerald">{kpiCounts.ready}</span>
         </div>
         <div className="kds-kpi-card">
-          <span className="kds-kpi-label">Melewati Target</span>
-          <span className={`kds-kpi-val ${kpiCounts.late > 0 ? 'red' : ''}`}>{kpiCounts.late}</span>
+          <span className="kds-kpi-label">Total Antrean Aktif</span>
+          <span className="kds-kpi-val">{kpiCounts.activeTotal}</span>
         </div>
       </div>
 
@@ -241,31 +240,33 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
       ) : (
         <div className="grid-tickets">
           {visibleTickets.map((ticket, index) => {
-            const estMinutes =
-              Number(ticket.estimated_minutes) > 0
-                ? Number(ticket.estimated_minutes)
-                : defaultEstMinutes;
-            const createdTs = new Date(ticket.created_at).getTime();
-            const targetTs = createdTs + estMinutes * 60000;
-            const remSec = Math.floor((targetTs - nowMs) / 1000);
+            const estMinutes = Number(ticket.estimated_minutes);
+            const hasEstimate = Number.isFinite(estMinutes) && estMinutes > 0;
             const isReady = ticket.status === 'Ready to Serve';
-            const isLate = !isReady && remSec < 0;
-            const isNear = !isReady && remSec >= 0 && remSec <= (station === 'bar' ? 60 : 120);
 
             let timerClass = '';
-            let timerCaption = 'Est. Selesai';
-            let timerDisplay = formatCountdownMMSS(remSec);
+            let timerCaption = 'Waktu Masuk';
+            let timerDisplay = formatTime(ticket.created_at);
 
             if (isReady) {
               timerClass = 'ready';
               timerCaption = 'Status';
               timerDisplay = ticket.served_at ? 'DIANTAR' : 'SIAP';
-            } else if (isLate) {
-              timerClass = 'late';
-              timerCaption = 'Lewat Target';
-            } else if (isNear) {
-              timerClass = 'warn';
-              timerCaption = 'Segera Siap';
+            } else if (hasEstimate) {
+              const targetTs = new Date(ticket.created_at).getTime() + estMinutes * 60000;
+              const remSec = Math.floor((targetTs - nowMs) / 1000);
+              const isLate = remSec < 0;
+              const isNear = remSec >= 0 && remSec <= (station === 'bar' ? 60 : 120);
+              timerDisplay = formatCountdownMMSS(remSec);
+              if (isLate) {
+                timerClass = 'late';
+                timerCaption = 'Lewat Target';
+              } else if (isNear) {
+                timerClass = 'warn';
+                timerCaption = 'Segera Siap';
+              } else {
+                timerCaption = 'Est. AI';
+              }
             }
 
             const filledCount = ticket.served_at
@@ -309,9 +310,12 @@ export default function StationBoard({ station, title, actionCookingLabel }) {
                     <div className="kds-timer-col">
                       <span className="kds-timer-caption">{timerCaption}</span>
                       <span className={`kds-timer-box ${timerClass}`}>{timerDisplay}</span>
-                      <span className="kds-target-text">
-                        Masuk {formatTime(ticket.created_at)} &bull; {estMinutes}m
-                      </span>
+                      {(isReady || hasEstimate) && (
+                        <span className="kds-target-text">
+                          Masuk {formatTime(ticket.created_at)}
+                          {hasEstimate ? ` \u2022 ${estMinutes}m` : ''}
+                        </span>
+                      )}
                     </div>
                   </div>
 
