@@ -17,12 +17,14 @@ import {
 } from '../api';
 import { createRoomSocket } from '../socket';
 import { useToast } from '../components/ToastProvider';
+import { useConfirm } from '../components/ConfirmProvider';
 
 const QUICK_TABLES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Takeaway'];
 const PACKAGE_DRINKS = ['Es Teh Manis', 'Teh Manis', 'Es Teh Tawar', 'Teh Tawar'];
 
 export default function OrderPage() {
   const { showToast } = useToast();
+  const { confirm } = useConfirm();
   const [menu, setMenu] = useState([]);
   const [loadingMenu, setLoadingMenu] = useState(true);
   const [menuError, setMenuError] = useState('');
@@ -487,11 +489,14 @@ export default function OrderPage() {
   }
 
   async function handleToggleTab(order, nextTabStatus, paymentPayload = null) {
-    if (
-      nextTabStatus === 'cancelled' &&
-      !window.confirm(`Batalkan pesanan ${formatTableLabel(order.table_number)} (Order #${order.daily_number || order.id})?`)
-    ) {
-      return false;
+    if (nextTabStatus === 'cancelled') {
+      const ok = await confirm({
+        title: 'Batalkan Seluruh Pesanan?',
+        message: `Seluruh pesanan pada ${formatTableLabel(order.table_number)} (Order #${order.daily_number || order.id}) akan dibatalkan.`,
+        confirmLabel: 'Ya, Batalkan Tab',
+        tone: 'danger',
+      });
+      if (!ok) return false;
     }
     setUpdatingTabId(order.id);
     setTabError('');
@@ -527,9 +532,15 @@ export default function OrderPage() {
     const cancelQty = 1;
     const promptText =
       item.quantity > 1
-        ? `Batalkan 1 porsi "${item.name}" dari ${formatTableLabel(order.table_number)} (sisa jadi ${item.quantity - 1})?`
-        : `Batalkan "${item.name}" dari ${formatTableLabel(order.table_number)}?`;
-    if (!window.confirm(promptText)) {
+        ? `Batalkan 1 porsi "${item.name}" dari ${formatTableLabel(order.table_number)} (sisa menjadi ${item.quantity - 1})?`
+        : `Batalkan item "${item.name}" dari ${formatTableLabel(order.table_number)}?`;
+    const ok = await confirm({
+      title: 'Batalkan Item Pesanan?',
+      message: promptText,
+      confirmLabel: item.quantity > 1 ? 'Ya, Kurangi 1' : 'Ya, Batalkan Item',
+      tone: 'warning',
+    });
+    if (!ok) {
       return;
     }
 

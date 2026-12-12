@@ -19,6 +19,7 @@ import {
   updateMenuPhoto,
 } from '../api';
 import { createRoomSocket } from '../socket';
+import { useConfirm } from '../components/ConfirmProvider';
 
 function compressImageToDataUrl(file, maxWidth = 360, quality = 0.75) {
   return new Promise((resolve, reject) => {
@@ -82,6 +83,7 @@ function formatShortDate(isoString) {
 }
 
 export default function DashboardPage() {
+  const { confirm } = useConfirm();
   const [orders, setOrders] = useState([]);
   const [statsData, setStatsData] = useState(null);
   const [menuList, setMenuList] = useState([]);
@@ -369,9 +371,13 @@ export default function DashboardPage() {
   }
 
   async function handleDeleteCampaign(camp) {
-    if (!window.confirm(`Hapus periode diskon "${camp.name}"? Item di dalamnya akan kembali ke harga normal.`)) {
-      return;
-    }
+    const ok = await confirm({
+      title: 'Hapus Periode Diskon?',
+      message: `Periode "${camp.name}" akan dihapus dan seluruh item di dalamnya kembali ke harga normal.`,
+      confirmLabel: 'Ya, Hapus Promo',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setCampaignMessage('');
     setError('');
     try {
@@ -449,9 +455,13 @@ export default function DashboardPage() {
   }
 
   async function handleDeleteMenu(menuItem) {
-    if (!window.confirm(`Hapus menu "${menuItem.name}" dari daftar menu? Riwayat transaksi lama tetap tersimpan.`)) {
-      return;
-    }
+    const ok = await confirm({
+      title: 'Hapus Menu?',
+      message: `Menu "${menuItem.name}" akan dihapus dari daftar aktif Kasir & Manager. Riwayat transaksi lama tetap tersimpan.`,
+      confirmLabel: 'Ya, Hapus Menu',
+      tone: 'danger',
+    });
+    if (!ok) return;
     setDeletingMenuId(menuItem.id);
     setPhotoMessage('');
     setError('');

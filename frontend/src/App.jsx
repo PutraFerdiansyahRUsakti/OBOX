@@ -4,6 +4,7 @@ import { clearAuthSession, getDefaultRouteForRole, getStoredUser } from './api';
 import Navbar from './components/Navbar';
 import StationBoard from './components/StationBoard';
 import { ToastProvider } from './components/ToastProvider';
+import { ConfirmProvider } from './components/ConfirmProvider';
 import OrderPage from './pages/OrderPage';
 import DashboardPage from './pages/DashboardPage';
 import LoginPage from './pages/LoginPage';
@@ -38,7 +39,8 @@ export default function App() {
 
   return (
     <ToastProvider>
-      <BrowserRouter>
+      <ConfirmProvider>
+        <BrowserRouter>
         <Navbar user={user} onLogout={handleLogout} />
       <main>
         <Routes>
@@ -106,6 +108,7 @@ export default function App() {
         </Routes>
       </main>
     </BrowserRouter>
+      </ConfirmProvider>
     </ToastProvider>
   );
 }
