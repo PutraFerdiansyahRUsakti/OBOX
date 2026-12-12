@@ -1,7 +1,7 @@
 const express = require('express');
 const pool = require('../db');
 const { requireRoles } = require('../middleware/auth');
-const { computeMenuDiscount } = require('../utils/discount');
+const { computeBestCampaignDiscount, getActiveCampaignMapByMenuId } = require('../utils/discount');
 
 const router = express.Router();
 
@@ -140,9 +140,7 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       ),
     ];
     const menuCheck = await client.query(
-      `SELECT id, name, category, price, station,
-              discount_type, discount_value, discount_start, discount_end
-       FROM menu_items WHERE id = ANY($1::int[])`,
+      'SELECT id, name, category, price, station FROM menu_items WHERE id = ANY($1::int[])',
       [uniqueMenuIds]
     );
 
@@ -171,15 +169,18 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
 
     // Ekspansi item (menu biasa tetap 1 baris; Menu Paket dipecah ke komponen Kitchen + Bar)
     const now = new Date();
+    const activeCampaignMap = await getActiveCampaignMapByMenuId(client, uniqueMenuIds, now);
     const expandedItems = [];
     for (const item of items) {
       const menuInfo = foundMenuMap.get(item.menu_item_id);
       if (menuInfo.category !== 'Menu Paket') {
-        const disc = computeMenuDiscount(menuInfo, now);
+        const disc = computeBestCampaignDiscount(menuInfo.price, activeCampaignMap.get(menuInfo.id));
         expandedItems.push({
           menu_item_id: item.menu_item_id,
           quantity: item.quantity,
           unit_price: disc.discount_active ? disc.effective_price : null,
+          original_price: disc.discount_active ? menuInfo.price : null,
+          promo_name: disc.discount_active ? disc.promo_name : null,
           notes: item.notes,
           menuInfo,
         });
@@ -235,12 +236,14 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       const pkgTag = `Paket ${menuInfo.name}`;
       const foodNote = item.notes ? `${pkgTag} - ${item.notes}` : pkgTag;
 
-      // Harga paket (otomatis terpotong jika sedang diskon periode) dicatat di item makanan
-      const pkgDisc = computeMenuDiscount(menuInfo, now);
+      // Harga paket (otomatis terpotong jika masuk kampanye diskon aktif) dicatat di item makanan
+      const pkgDisc = computeBestCampaignDiscount(menuInfo.price, activeCampaignMap.get(menuInfo.id));
       expandedItems.push({
         menu_item_id: foodInfo.id,
         quantity: item.quantity,
         unit_price: pkgDisc.discount_active ? pkgDisc.effective_price : menuInfo.price,
+        original_price: pkgDisc.discount_active ? menuInfo.price : null,
+        promo_name: pkgDisc.discount_active ? pkgDisc.promo_name : null,
         notes: foodNote,
         menuInfo: foodInfo,
       });
@@ -248,6 +251,8 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
         menu_item_id: drinkInfo.id,
         quantity: item.quantity,
         unit_price: 0,
+        original_price: null,
+        promo_name: null,
         notes: `${pkgTag} - ${drinkSpec.label}`,
         menuInfo: drinkInfo,
       });
@@ -317,15 +322,17 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       const insertedItems = [];
       for (const entry of stationItems) {
         const itemResult = await client.query(
-          `INSERT INTO order_items (order_id, ticket_id, menu_item_id, quantity, unit_price, notes)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           RETURNING id, menu_item_id, quantity, unit_price, notes`,
+          `INSERT INTO order_items (order_id, ticket_id, menu_item_id, quantity, unit_price, original_price, promo_name, notes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           RETURNING id, menu_item_id, quantity, unit_price, original_price, promo_name, notes`,
           [
             createdOrder.id,
             createdTicket.id,
             entry.menu_item_id,
             entry.quantity,
             entry.unit_price,
+            entry.original_price || null,
+            entry.promo_name || null,
             entry.notes,
           ]
         );
@@ -865,6 +872,8 @@ router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
              'name', m.name,
              'category', m.category,
              'price', COALESCE(oi.unit_price, m.price),
+             'original_price', oi.original_price,
+             'promo_name', oi.promo_name,
              'station', m.station,
              'quantity', oi.quantity,
              'notes', oi.notes

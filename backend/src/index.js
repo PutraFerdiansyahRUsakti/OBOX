@@ -12,6 +12,7 @@ const ordersRouter = require('./routes/orders');
 const ticketsRouter = require('./routes/tickets');
 const estimateRouter = require('./routes/estimate');
 const settingsRouter = require('./routes/settings');
+const discountsRouter = require('./routes/discounts');
 
 const app = express();
 app.set('trust proxy', 1);
@@ -122,6 +123,7 @@ app.use('/api/orders', authenticate, ordersRouter);
 app.use('/api/tickets', authenticate, ticketsRouter);
 app.use('/api/estimate', authenticate, requireRoles('kasir', 'manager'), estimateRouter);
 app.use('/api/settings', authenticate, settingsRouter);
+app.use('/api/discounts', authenticate, discountsRouter);
 
 // Handler 404
 app.use((req, res) => {

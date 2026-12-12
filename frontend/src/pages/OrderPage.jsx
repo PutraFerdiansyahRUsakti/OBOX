@@ -249,10 +249,17 @@ export default function OrderPage() {
       .filter(Boolean);
   }, [cart, menu]);
 
+  const totalOriginalPrice = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
+    [cartItems]
+  );
+
   const totalPrice = useMemo(
     () => cartItems.reduce((sum, item) => sum + item.effectivePrice * item.quantity, 0),
     [cartItems]
   );
+
+  const totalPromoDiscount = Math.max(0, totalOriginalPrice - totalPrice);
 
   function getPackageChoices(pkgName) {
     if (pkgName === 'OBOX 2') {
@@ -724,16 +731,20 @@ export default function OrderPage() {
                       </div>
                       <div style={{ fontWeight: 700, marginTop: '0.35rem', fontSize: '0.94rem' }}>{item.name}</div>
                       {item.discount_active ? (
-                        <div style={{ marginTop: '0.15rem', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '0.78rem', color: 'var(--muted)', textDecoration: 'line-through' }}>
-                            {formatRupiah(item.price)}
-                          </span>
-                          <span style={{ fontSize: '0.88rem', color: '#dc2626', fontWeight: 800 }}>
-                            {formatRupiah(item.effective_price)}
-                          </span>
-                          <span className="badge badge-Cancelled" style={{ fontSize: '0.68rem', padding: '0.1rem 0.38rem' }}>
-                            {item.discount_type === 'percent' ? `-${item.discount_value}%` : `-${formatRupiah(item.discount_value)}`}
-                          </span>
+                        <div style={{ marginTop: '0.15rem' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: '0.78rem', color: 'var(--muted)', textDecoration: 'line-through' }}>
+                              {formatRupiah(item.price)}
+                            </span>
+                            <span style={{ fontSize: '0.9rem', color: '#dc2626', fontWeight: 800 }}>
+                              {formatRupiah(item.effective_price)}
+                            </span>
+                          </div>
+                          <div style={{ marginTop: '0.2rem' }}>
+                            <span className="badge badge-Cancelled" style={{ fontSize: '0.68rem', padding: '0.12rem 0.4rem' }}>
+                              {item.promo_name || 'Promo'} ({item.discount_type === 'percent' ? `-${item.discount_value}%` : `-${formatRupiah(item.discount_value)}`})
+                            </span>
+                          </div>
                         </div>
                       ) : (
                         <div style={{ fontSize: '0.88rem', color: 'var(--primary-ink)', fontWeight: 700, marginTop: '0.15rem' }}>
@@ -883,11 +894,32 @@ export default function OrderPage() {
                       <div>
                         <div style={{ fontWeight: 600 }}>{item.displayName}</div>
                         <div style={{ fontSize: '0.78rem', color: 'var(--muted)' }}>
-                          {item.quantity} x {formatRupiah(item.price)} &bull; {item.category === 'Menu Paket' ? 'Kitchen + Bar' : item.station === 'kitchen' ? 'Kitchen' : 'Bar'}
+                          {item.quantity} x{' '}
+                          {item.discount_active ? (
+                            <>
+                              <span style={{ textDecoration: 'line-through' }}>{formatRupiah(item.price)}</span>{' '}
+                              <strong style={{ color: '#dc2626' }}>{formatRupiah(item.effectivePrice)}</strong>
+                            </>
+                          ) : (
+                            formatRupiah(item.price)
+                          )}{' '}
+                          &bull; {item.category === 'Menu Paket' ? 'Kitchen + Bar' : item.station === 'kitchen' ? 'Kitchen' : 'Bar'}
                         </div>
+                        {item.discount_active && (
+                          <div style={{ fontSize: '0.74rem', color: '#dc2626', fontWeight: 600, marginTop: '0.12rem' }}>
+                            Potongan {item.promo_name || 'Promo'}: -{formatRupiah((item.price - item.effectivePrice) * item.quantity)}
+                          </div>
+                        )}
                       </div>
                       <div style={{ textAlign: 'right' }}>
-                        <strong>{formatRupiah(item.price * item.quantity)}</strong>
+                        {item.discount_active && (
+                          <div style={{ fontSize: '0.74rem', color: 'var(--muted)', textDecoration: 'line-through' }}>
+                            {formatRupiah(item.price * item.quantity)}
+                          </div>
+                        )}
+                        <strong style={{ color: item.discount_active ? '#dc2626' : 'inherit' }}>
+                          {formatRupiah(item.effectivePrice * item.quantity)}
+                        </strong>
                         <div style={{ display: 'flex', gap: '0.25rem', justifyContent: 'flex-end', marginTop: '0.2rem' }}>
                           <button
                             type="button"
@@ -934,6 +966,19 @@ export default function OrderPage() {
                 );
               })}
             </ul>
+          )}
+
+          {totalPromoDiscount > 0 && (
+            <div style={{ fontSize: '0.84rem', marginBottom: '0.45rem', paddingBottom: '0.45rem', borderBottom: '1px dashed var(--border)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: 'var(--muted)' }}>
+                <span>Subtotal Harga Asli</span>
+                <span className="mono-num">{formatRupiah(totalOriginalPrice)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', color: '#dc2626', fontWeight: 700 }}>
+                <span>Potongan Promo Item</span>
+                <span className="mono-num">-{formatRupiah(totalPromoDiscount)}</span>
+              </div>
+            </div>
           )}
 
           <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, fontSize: '1.05rem', marginBottom: '0.75rem' }}>
@@ -1069,6 +1114,15 @@ export default function OrderPage() {
                             <li key={it.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.4rem' }}>
                               <span>
                                 {it.name} x{it.quantity}
+                                {it.original_price && it.original_price > it.price && (
+                                  <span style={{ display: 'block', fontSize: '0.75rem', color: '#dc2626', fontWeight: 600 }}>
+                                    {it.promo_name || 'Promo'}:{' '}
+                                    <span style={{ textDecoration: 'line-through', color: 'var(--muted)', fontWeight: 400 }}>
+                                      {formatRupiah(it.original_price)}
+                                    </span>{' '}
+                                    &rarr; {formatRupiah(it.price)} (hemat {formatRupiah((it.original_price - it.price) * it.quantity)})
+                                  </span>
+                                )}
                                 {it.notes && (
                                   <span style={{ display: 'block', fontSize: '0.76rem', color: 'var(--muted)' }}>
                                     Catatan: {it.notes}

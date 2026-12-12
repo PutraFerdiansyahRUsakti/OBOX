@@ -1,16 +1,16 @@
 const express = require('express');
 const pool = require('../db');
 const { requireRoles } = require('../middleware/auth');
-const { enrichMenuItem } = require('../utils/discount');
+const { getActiveCampaignMapByMenuId, enrichMenuItemWithCampaigns } = require('../utils/discount');
 
 const router = express.Router();
 
 const VALID_STATIONS = ['kitchen', 'bar'];
-const VALID_DISCOUNT_TYPES = ['none', 'percent', 'nominal'];
 
 /**
  * GET /api/menu
- * Mengambil daftar menu, mendukung filter opsional ?station=kitchen|bar dan ?category=...
+ * Mengambil daftar menu beserta promo/kampanye diskon aktif (jika ada).
+ * Mendukung filter opsional ?station=kitchen|bar dan ?category=...
  */
 router.get('/', async (req, res, next) => {
   try {
@@ -38,17 +38,18 @@ router.get('/', async (req, res, next) => {
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
 
     await pool.ensureDiscountSchema();
-    const result = await pool.query(
-      `SELECT id, name, category, price, station, image_url,
-              discount_type, discount_value, discount_start, discount_end
-       FROM menu_items
-       ${whereClause}
-       ORDER BY category ASC, name ASC, id ASC`,
-      params
-    );
+    const [result, campaignMap] = await Promise.all([
+      pool.query(
+        `SELECT id, name, category, price, station, image_url
+         FROM menu_items
+         ${whereClause}
+         ORDER BY category ASC, name ASC, id ASC`,
+        params
+      ),
+      getActiveCampaignMapByMenuId(pool),
+    ]);
 
-    const now = new Date();
-    return res.json(result.rows.map((r) => enrichMenuItem(r, now)));
+    return res.json(result.rows.map((r) => enrichMenuItemWithCampaigns(r, campaignMap)));
   } catch (err) {
     return next(err);
   }
@@ -91,8 +92,7 @@ router.patch('/:id/photo', requireRoles('manager'), async (req, res, next) => {
       `UPDATE menu_items
        SET image_url = $1
        WHERE id = $2
-       RETURNING id, name, category, price, station, image_url,
-                 discount_type, discount_value, discount_start, discount_end`,
+       RETURNING id, name, category, price, station, image_url`,
       [imageUrl, menuId]
     );
 
@@ -100,84 +100,8 @@ router.patch('/:id/photo', requireRoles('manager'), async (req, res, next) => {
       return res.status(404).json({ error: 'Menu tidak ditemukan.' });
     }
 
-    return res.json(enrichMenuItem(result.rows[0]));
-  } catch (err) {
-    return next(err);
-  }
-});
-
-/**
- * PATCH /api/menu/:id/discount
- * Mengatur diskon per item beserta periode aktifnya (khusus role 'manager').
- */
-router.patch('/:id/discount', requireRoles('manager'), async (req, res, next) => {
-  const menuId = Number(req.params.id);
-  if (!Number.isInteger(menuId) || menuId <= 0) {
-    return res.status(400).json({ error: 'ID menu tidak valid.' });
-  }
-
-  const discountType = typeof req.body?.discount_type === 'string'
-    ? req.body.discount_type.trim().toLowerCase()
-    : 'none';
-
-  if (!VALID_DISCOUNT_TYPES.includes(discountType)) {
-    return res.status(400).json({ error: "discount_type harus 'none', 'percent', atau 'nominal'." });
-  }
-
-  let discountValue = 0;
-  let discountStart = null;
-  let discountEnd = null;
-
-  if (discountType !== 'none') {
-    const parsedVal = Number(req.body?.discount_value);
-    if (!Number.isInteger(parsedVal) || parsedVal <= 0) {
-      return res.status(400).json({ error: 'Nilai diskon harus bilangan bulat lebih dari 0.' });
-    }
-    if (discountType === 'percent' && parsedVal > 100) {
-      return res.status(400).json({ error: 'Diskon persen maksimal 100%.' });
-    }
-    discountValue = parsedVal;
-
-    if (req.body?.discount_start) {
-      const dStart = new Date(req.body.discount_start);
-      if (Number.isNaN(dStart.getTime())) {
-        return res.status(400).json({ error: 'Tanggal mulai diskon tidak valid.' });
-      }
-      discountStart = dStart.toISOString();
-    }
-
-    if (req.body?.discount_end) {
-      const dEnd = new Date(req.body.discount_end);
-      if (Number.isNaN(dEnd.getTime())) {
-        return res.status(400).json({ error: 'Tanggal selesai diskon tidak valid.' });
-      }
-      discountEnd = dEnd.toISOString();
-    }
-
-    if (discountStart && discountEnd && new Date(discountEnd) < new Date(discountStart)) {
-      return res.status(400).json({ error: 'Waktu selesai diskon harus setelah waktu mulai.' });
-    }
-  }
-
-  try {
-    await pool.ensureDiscountSchema();
-    const result = await pool.query(
-      `UPDATE menu_items
-       SET discount_type = $1,
-           discount_value = $2,
-           discount_start = $3,
-           discount_end = $4
-       WHERE id = $5
-       RETURNING id, name, category, price, station, image_url,
-                 discount_type, discount_value, discount_start, discount_end`,
-      [discountType, discountValue, discountStart, discountEnd, menuId]
-    );
-
-    if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Menu tidak ditemukan.' });
-    }
-
-    return res.json(enrichMenuItem(result.rows[0]));
+    const campaignMap = await getActiveCampaignMapByMenuId(pool, [menuId]);
+    return res.json(enrichMenuItemWithCampaigns(result.rows[0], campaignMap));
   } catch (err) {
     return next(err);
   }

@@ -75,10 +75,27 @@ export function updateMenuPhoto(menuId, imageUrl) {
   });
 }
 
-export function updateMenuDiscount(menuId, payload) {
-  return request(`/api/menu/${menuId}/discount`, {
-    method: 'PATCH',
+export function fetchDiscountCampaigns() {
+  return request('/api/discounts');
+}
+
+export function createDiscountCampaign(payload) {
+  return request('/api/discounts', {
+    method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export function updateDiscountCampaign(id, payload) {
+  return request(`/api/discounts/${id}`, {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteDiscountCampaign(id) {
+  return request(`/api/discounts/${id}`, {
+    method: 'DELETE',
   });
 }
 
