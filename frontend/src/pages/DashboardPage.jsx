@@ -10,6 +10,7 @@ import {
   formatTableLabel,
   formatTime,
   updateDayCutoff,
+  updateMenuDiscount,
   updateMenuPhoto,
 } from '../api';
 import { createRoomSocket } from '../socket';
@@ -55,6 +56,26 @@ const STATUS_BADGE = {
   'Ready to Serve': 'badge-Ready',
 };
 
+function toLocalDatetimeInput(isoString) {
+  if (!isoString) return '';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatShortDate(isoString) {
+  if (!isoString) return '';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
 export default function DashboardPage() {
   const [orders, setOrders] = useState([]);
   const [statsData, setStatsData] = useState(null);
@@ -62,6 +83,8 @@ export default function DashboardPage() {
   const [menuSearch, setMenuSearch] = useState('');
   const [photoUploadingId, setPhotoUploadingId] = useState(null);
   const [photoMessage, setPhotoMessage] = useState('');
+  const [discountModal, setDiscountModal] = useState(null); // { item, type, value, start, end, error }
+  const [discountSaving, setDiscountSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
@@ -208,6 +231,67 @@ export default function DashboardPage() {
     }
   }
 
+  function openDiscountModal(menuItem) {
+    setDiscountModal({
+      item: menuItem,
+      type: menuItem.discount_type && menuItem.discount_type !== 'none' ? menuItem.discount_type : 'none',
+      value: menuItem.discount_value > 0 ? String(menuItem.discount_value) : '',
+      start: toLocalDatetimeInput(menuItem.discount_start) || toLocalDatetimeInput(new Date().toISOString()),
+      end: toLocalDatetimeInput(menuItem.discount_end),
+      error: '',
+    });
+  }
+
+  async function handleSaveDiscount(e) {
+    e.preventDefault();
+    if (!discountModal) return;
+    const { item, type, value, start, end } = discountModal;
+
+    if (type !== 'none') {
+      const parsedVal = parseInt(String(value || '').replace(/\D/g, ''), 10) || 0;
+      if (parsedVal <= 0) {
+        setDiscountModal((prev) => ({ ...prev, error: 'Masukkan nilai diskon lebih dari 0.' }));
+        return;
+      }
+      if (type === 'percent' && parsedVal > 100) {
+        setDiscountModal((prev) => ({ ...prev, error: 'Diskon persen maksimal 100%.' }));
+        return;
+      }
+      if (start && end && new Date(end) < new Date(start)) {
+        setDiscountModal((prev) => ({ ...prev, error: 'Waktu selesai diskon harus setelah waktu mulai.' }));
+        return;
+      }
+    }
+
+    setDiscountSaving(true);
+    setPhotoMessage('');
+    setError('');
+    try {
+      const payload =
+        type === 'none'
+          ? { discount_type: 'none', discount_value: 0, discount_start: null, discount_end: null }
+          : {
+              discount_type: type,
+              discount_value: parseInt(String(value || '').replace(/\D/g, ''), 10),
+              discount_start: start ? new Date(start).toISOString() : null,
+              discount_end: end ? new Date(end).toISOString() : null,
+            };
+
+      const updated = await updateMenuDiscount(item.id, payload);
+      setMenuList((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      setPhotoMessage(
+        type === 'none'
+          ? `Diskon untuk "${updated.name}" dinonaktifkan.`
+          : `Diskon periode untuk "${updated.name}" berhasil disimpan.`
+      );
+      setDiscountModal(null);
+    } catch (err) {
+      setDiscountModal((prev) => ({ ...prev, error: err.message }));
+    } finally {
+      setDiscountSaving(false);
+    }
+  }
+
   async function handlePhotoRemove(menuItem) {
     setPhotoUploadingId(menuItem.id);
     setPhotoMessage('');
@@ -220,6 +304,67 @@ export default function DashboardPage() {
       setError(err.message);
     } finally {
       setPhotoUploadingId(null);
+    }
+  }
+
+  function openDiscountModal(menuItem) {
+    setDiscountModal({
+      item: menuItem,
+      type: menuItem.discount_type && menuItem.discount_type !== 'none' ? menuItem.discount_type : 'none',
+      value: menuItem.discount_value > 0 ? String(menuItem.discount_value) : '',
+      start: toLocalDatetimeInput(menuItem.discount_start) || toLocalDatetimeInput(new Date().toISOString()),
+      end: toLocalDatetimeInput(menuItem.discount_end),
+      error: '',
+    });
+  }
+
+  async function handleSaveDiscount(e) {
+    e.preventDefault();
+    if (!discountModal) return;
+    const { item, type, value, start, end } = discountModal;
+
+    if (type !== 'none') {
+      const parsedVal = parseInt(String(value || '').replace(/\D/g, ''), 10) || 0;
+      if (parsedVal <= 0) {
+        setDiscountModal((prev) => ({ ...prev, error: 'Masukkan nilai diskon lebih dari 0.' }));
+        return;
+      }
+      if (type === 'percent' && parsedVal > 100) {
+        setDiscountModal((prev) => ({ ...prev, error: 'Diskon persen maksimal 100%.' }));
+        return;
+      }
+      if (start && end && new Date(end) < new Date(start)) {
+        setDiscountModal((prev) => ({ ...prev, error: 'Waktu selesai diskon harus setelah waktu mulai.' }));
+        return;
+      }
+    }
+
+    setDiscountSaving(true);
+    setPhotoMessage('');
+    setError('');
+    try {
+      const payload =
+        type === 'none'
+          ? { discount_type: 'none', discount_value: 0, discount_start: null, discount_end: null }
+          : {
+              discount_type: type,
+              discount_value: parseInt(String(value || '').replace(/\D/g, ''), 10),
+              discount_start: start ? new Date(start).toISOString() : null,
+              discount_end: end ? new Date(end).toISOString() : null,
+            };
+
+      const updated = await updateMenuDiscount(item.id, payload);
+      setMenuList((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      setPhotoMessage(
+        type === 'none'
+          ? `Diskon untuk "${updated.name}" dinonaktifkan.`
+          : `Diskon periode untuk "${updated.name}" berhasil disimpan.`
+      );
+      setDiscountModal(null);
+    } catch (err) {
+      setDiscountModal((prev) => ({ ...prev, error: err.message }));
+    } finally {
+      setDiscountSaving(false);
     }
   }
 
@@ -493,13 +638,13 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      {/* Bagian Kelola Foto Menu (Khusus Manager) */}
+      {/* Bagian Kelola Menu: Foto & Diskon Periode (Khusus Manager) */}
       <section style={{ marginTop: '1.75rem' }}>
         <div className="page-header">
           <div>
-            <h2 style={{ margin: 0, fontSize: '1.25rem' }}>Kelola Foto Menu (Khusus Manager)</h2>
+            <h2 style={{ margin: 0, fontSize: '1.25rem' }}>Kelola Menu: Foto &amp; Diskon Periode (Khusus Manager)</h2>
             <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
-              Unggah foto menu agar tampil di layar Order kasir/waiter. Gambar otomatis dikompres agar cepat dimuat.
+              Atur foto menu atau diskon per item beserta lama periodenya. Item yang sedang dalam periode diskon otomatis terpotong saat dipesan kasir.
             </div>
           </div>
           <div style={{ minWidth: '240px' }}>
@@ -543,9 +688,41 @@ export default function DashboardPage() {
                   </div>
                 )}
                 <div style={{ fontWeight: 700, fontSize: '0.92rem' }}>{item.name}</div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--muted)', marginBottom: '0.5rem' }}>
-                  {item.category} &bull; {formatRupiah(item.price)}
+                <div style={{ fontSize: '0.78rem', color: 'var(--muted)', marginBottom: '0.35rem' }}>
+                  {item.category} &bull;{' '}
+                  {item.discount_active ? (
+                    <>
+                      <span style={{ textDecoration: 'line-through' }}>{formatRupiah(item.price)}</span>{' '}
+                      <strong style={{ color: '#dc2626' }}>{formatRupiah(item.effective_price)}</strong>
+                    </>
+                  ) : (
+                    formatRupiah(item.price)
+                  )}
                 </div>
+                {item.discount_type && item.discount_type !== 'none' && item.discount_value > 0 && (
+                  <div
+                    style={{
+                      fontSize: '0.74rem',
+                      background: item.discount_active ? '#fef2f2' : '#f3f4f6',
+                      color: item.discount_active ? '#b91c1c' : 'var(--muted)',
+                      border: `1px solid ${item.discount_active ? '#fecaca' : 'var(--border)'}`,
+                      borderRadius: '6px',
+                      padding: '0.25rem 0.45rem',
+                      marginBottom: '0.5rem',
+                    }}
+                  >
+                    <strong>
+                      {item.discount_active ? 'Diskon Aktif: ' : 'Diskon Terjadwal/Selesai: '}
+                      {item.discount_type === 'percent' ? `${item.discount_value}%` : formatRupiah(item.discount_value)}
+                    </strong>
+                    {(item.discount_start || item.discount_end) && (
+                      <div style={{ fontSize: '0.7rem', marginTop: '0.1rem' }}>
+                        {item.discount_start ? formatShortDate(item.discount_start) : 'Sekarang'} &ndash;{' '}
+                        {item.discount_end ? formatShortDate(item.discount_end) : 'Tanpa batas'}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
@@ -566,6 +743,13 @@ export default function DashboardPage() {
                     }}
                   />
                 </label>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-compact"
+                  onClick={() => openDiscountModal(item)}
+                >
+                  Atur Diskon
+                </button>
                 {item.image_url && (
                   <button
                     type="button"
@@ -573,7 +757,7 @@ export default function DashboardPage() {
                     disabled={photoUploadingId === item.id}
                     onClick={() => handlePhotoRemove(item)}
                   >
-                    Hapus
+                    Hapus Foto
                   </button>
                 )}
               </div>
@@ -586,6 +770,124 @@ export default function DashboardPage() {
           </p>
         )}
       </section>
+
+      {/* Modal Atur Diskon Per Item (Manager) */}
+      {discountModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !discountSaving && setDiscountModal(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="discount-modal-title"
+        >
+          <form
+            className="modal-box card-elevated"
+            onSubmit={handleSaveDiscount}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="discount-modal-title" style={{ margin: '0 0 0.25rem 0', fontSize: '1.15rem' }}>
+              Atur Diskon Item
+            </h2>
+            <div style={{ fontSize: '0.86rem', color: 'var(--muted)', marginBottom: '0.85rem' }}>
+              <strong>{discountModal.item.name}</strong> &bull; Harga normal: {formatRupiah(discountModal.item.price)}
+            </div>
+
+            <div style={{ fontWeight: 700, fontSize: '0.86rem', marginBottom: '0.4rem' }}>
+              Jenis Diskon (pilih salah satu):
+            </div>
+            <div className="table-chips" style={{ marginBottom: '0.85rem' }}>
+              {[
+                { key: 'none', label: 'Tanpa Diskon' },
+                { key: 'percent', label: 'Persen (%)' },
+                { key: 'nominal', label: 'Nominal (Rp)' },
+              ].map((opt) => (
+                <button
+                  key={opt.key}
+                  type="button"
+                  className={`chip ${discountModal.type === opt.key ? 'selected' : ''}`}
+                  onClick={() =>
+                    setDiscountModal((prev) => ({
+                      ...prev,
+                      type: opt.key,
+                      value: opt.key === 'none' ? '' : prev.value,
+                      error: '',
+                    }))
+                  }
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            {discountModal.type !== 'none' && (
+              <>
+                <div style={{ marginBottom: '0.75rem' }}>
+                  <label htmlFor="item-discount-value" style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: '0.3rem' }}>
+                    {discountModal.type === 'percent' ? 'Persentase Diskon (%)' : 'Nominal Potongan (Rp)'}
+                  </label>
+                  <input
+                    id="item-discount-value"
+                    type="number"
+                    min="1"
+                    max={discountModal.type === 'percent' ? 100 : undefined}
+                    className="input mono-num"
+                    placeholder={discountModal.type === 'percent' ? 'Contoh: 15' : 'Contoh: 5000'}
+                    value={discountModal.value}
+                    onChange={(e) => setDiscountModal((prev) => ({ ...prev, value: e.target.value, error: '' }))}
+                  />
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.65rem', marginBottom: '0.85rem' }}>
+                  <div>
+                    <label htmlFor="item-discount-start" style={{ display: 'block', fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.25rem' }}>
+                      Mulai Berlaku
+                    </label>
+                    <input
+                      id="item-discount-start"
+                      type="datetime-local"
+                      className="input"
+                      value={discountModal.start}
+                      onChange={(e) => setDiscountModal((prev) => ({ ...prev, start: e.target.value, error: '' }))}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="item-discount-end" style={{ display: 'block', fontWeight: 600, fontSize: '0.82rem', marginBottom: '0.25rem' }}>
+                      Berakhir Pada (Opsional)
+                    </label>
+                    <input
+                      id="item-discount-end"
+                      type="datetime-local"
+                      className="input"
+                      value={discountModal.end}
+                      onChange={(e) => setDiscountModal((prev) => ({ ...prev, end: e.target.value, error: '' }))}
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+
+            {discountModal.error && (
+              <div className="alert alert-error" style={{ marginBottom: '0.75rem' }}>
+                {discountModal.error}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={discountSaving}
+                onClick={() => setDiscountModal(null)}
+              >
+                Batal
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={discountSaving}>
+                {discountSaving ? 'Menyimpan...' : 'Simpan Diskon'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

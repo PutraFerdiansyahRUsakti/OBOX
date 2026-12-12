@@ -228,8 +228,10 @@ export default function OrderPage() {
       .map(([cartKey, entry]) => {
         const item = menu.find((m) => m.id === entry.menuItemId);
         if (!item) return null;
+        const effectivePrice = item.discount_active ? Number(item.effective_price) : item.price;
         return {
           ...item,
+          effectivePrice,
           cartKey,
           selectedMenuItemId: entry.selectedMenuItemId || null,
           selectedName: entry.selectedName || null,
@@ -248,7 +250,7 @@ export default function OrderPage() {
   }, [cart, menu]);
 
   const totalPrice = useMemo(
-    () => cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0),
+    () => cartItems.reduce((sum, item) => sum + item.effectivePrice * item.quantity, 0),
     [cartItems]
   );
 
@@ -383,10 +385,39 @@ export default function OrderPage() {
     }
   }
 
+  function computeTabDiscount(subtotal, discountType, rawValue) {
+    if (discountType === 'none') {
+      return { discountAmount: 0, finalTotal: subtotal, error: '' };
+    }
+    const val = parseInt(String(rawValue || '').replace(/\D/g, ''), 10) || 0;
+    if (val <= 0) {
+      return {
+        discountAmount: 0,
+        finalTotal: subtotal,
+        error: 'Masukkan nominal/persen diskon lebih dari 0, atau pilih Tanpa Diskon.',
+      };
+    }
+    if (discountType === 'percent') {
+      if (val > 100) {
+        return {
+          discountAmount: subtotal,
+          finalTotal: 0,
+          error: 'Diskon persen maksimal 100%.',
+        };
+      }
+      const discountAmount = Math.round((subtotal * val) / 100);
+      return { discountAmount, finalTotal: Math.max(0, subtotal - discountAmount), error: '' };
+    }
+    const discountAmount = Math.min(subtotal, val);
+    return { discountAmount, finalTotal: Math.max(0, subtotal - discountAmount), error: '' };
+  }
+
   function openPaymentModal(order) {
     setPaymentModal({
       order,
       method: 'qris',
+      discountType: 'none',
+      discountValue: '',
       mixedAmounts: { qris: '', debit: '', cash: '', gopay: '', shopeepay: '' },
       error: '',
     });
@@ -395,8 +426,23 @@ export default function OrderPage() {
   async function handleConfirmPayment(e) {
     e.preventDefault();
     if (!paymentModal) return;
-    const { order, method, mixedAmounts } = paymentModal;
-    let paymentPayload = { payment_method: method };
+    const { order, method, discountType, discountValue, mixedAmounts } = paymentModal;
+    const subtotal = Number(order.subtotal ?? order.total_price ?? 0);
+    const { finalTotal, error: discountErr } = computeTabDiscount(subtotal, discountType, discountValue);
+
+    if (discountErr) {
+      setPaymentModal((prev) => ({ ...prev, error: discountErr }));
+      return;
+    }
+
+    const parsedDiscVal =
+      discountType === 'none' ? 0 : parseInt(String(discountValue || '').replace(/\D/g, ''), 10) || 0;
+
+    let paymentPayload = {
+      payment_method: method,
+      discount_type: discountType,
+      discount_value: parsedDiscVal,
+    };
 
     if (method === 'mixed') {
       const breakdown = PAYMENT_METHODS.map((m) => ({
@@ -413,14 +459,18 @@ export default function OrderPage() {
       }
 
       const sum = breakdown.reduce((acc, item) => acc + item.amount, 0);
-      if (sum !== order.total_price) {
+      if (sum !== finalTotal) {
         setPaymentModal((prev) => ({
           ...prev,
-          error: `Total rincian (${formatRupiah(sum)}) harus sama dengan total tagihan (${formatRupiah(order.total_price)}).`,
+          error: `Total rincian (${formatRupiah(sum)}) harus sama dengan total akhir (${formatRupiah(finalTotal)}).`,
         }));
         return;
       }
-      paymentPayload = { payment_method: 'mixed', payment_breakdown: breakdown };
+      paymentPayload = {
+        ...paymentPayload,
+        payment_method: 'mixed',
+        payment_breakdown: breakdown,
+      };
     }
 
     const ok = await handleToggleTab(order, 'closed', paymentPayload);
@@ -673,9 +723,23 @@ export default function OrderPage() {
                         <span style={{ fontSize: '0.72rem', color: 'var(--muted)' }}>{item.category}</span>
                       </div>
                       <div style={{ fontWeight: 700, marginTop: '0.35rem', fontSize: '0.94rem' }}>{item.name}</div>
-                      <div style={{ fontSize: '0.88rem', color: 'var(--primary-ink)', fontWeight: 700, marginTop: '0.15rem' }}>
-                        {formatRupiah(item.price)}
-                      </div>
+                      {item.discount_active ? (
+                        <div style={{ marginTop: '0.15rem', display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: '0.78rem', color: 'var(--muted)', textDecoration: 'line-through' }}>
+                            {formatRupiah(item.price)}
+                          </span>
+                          <span style={{ fontSize: '0.88rem', color: '#dc2626', fontWeight: 800 }}>
+                            {formatRupiah(item.effective_price)}
+                          </span>
+                          <span className="badge badge-Cancelled" style={{ fontSize: '0.68rem', padding: '0.1rem 0.38rem' }}>
+                            {item.discount_type === 'percent' ? `-${item.discount_value}%` : `-${formatRupiah(item.discount_value)}`}
+                          </span>
+                        </div>
+                      ) : (
+                        <div style={{ fontSize: '0.88rem', color: 'var(--primary-ink)', fontWeight: 700, marginTop: '0.15rem' }}>
+                          {formatRupiah(item.price)}
+                        </div>
+                      )}
                     </div>
 
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: '0.5rem' }}>
@@ -1032,7 +1096,21 @@ export default function OrderPage() {
                 </div>
 
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, marginBottom: order.payment_method ? '0.35rem' : '0.65rem', borderTop: '1px solid var(--border)', paddingTop: '0.5rem' }}>
+                  {order.discount_amount > 0 && (
+                    <div style={{ fontSize: '0.82rem', color: 'var(--muted)', borderTop: '1px solid var(--border)', paddingTop: '0.45rem', marginBottom: '0.25rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>Subtotal</span>
+                        <span className="mono-num">{formatRupiah(order.subtotal ?? order.total_price + order.discount_amount)}</span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', color: '#dc2626', fontWeight: 600 }}>
+                        <span>
+                          Diskon ({order.discount_type === 'percent' ? `${order.discount_value}%` : 'Nominal'})
+                        </span>
+                        <span className="mono-num">-{formatRupiah(order.discount_amount)}</span>
+                      </div>
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 800, marginBottom: order.payment_method ? '0.35rem' : '0.65rem', borderTop: order.discount_amount > 0 ? 'none' : '1px solid var(--border)', paddingTop: order.discount_amount > 0 ? 0 : '0.5rem' }}>
                     <span>Total Tagihan</span>
                     <span className="mono-num">{formatRupiah(order.total_price)}</span>
                   </div>
@@ -1208,12 +1286,18 @@ export default function OrderPage() {
       {/* Modal Pilih Metode Pembayaran (Tutup Tab) */}
       {paymentModal && (() => {
         const order = paymentModal.order;
+        const subtotal = Number(order.subtotal ?? order.total_price ?? 0);
+        const { discountAmount, finalTotal } = computeTabDiscount(
+          subtotal,
+          paymentModal.discountType,
+          paymentModal.discountValue
+        );
         const parsedAmounts = PAYMENT_METHODS.map((m) => ({
           ...m,
           amount: parseInt(String(paymentModal.mixedAmounts[m.key] || '').replace(/\D/g, ''), 10) || 0,
         }));
         const mixedTotal = parsedAmounts.reduce((acc, item) => acc + item.amount, 0);
-        const mixedDiff = order.total_price - mixedTotal;
+        const mixedDiff = finalTotal - mixedTotal;
         const filledCount = parsedAmounts.filter((item) => item.amount > 0).length;
         const isMixedReady = paymentModal.method !== 'mixed' || (filledCount >= 2 && mixedDiff === 0);
 
@@ -1238,11 +1322,63 @@ export default function OrderPage() {
                 {order.customer_name ? ` • ${order.customer_name}` : ''}
               </div>
 
+              <div style={{ fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.4rem' }}>
+                Diskon Tutup Tab (Opsional - pilih salah satu):
+              </div>
+              <div className="table-chips" style={{ marginBottom: paymentModal.discountType === 'none' ? '0.85rem' : '0.5rem' }}>
+                {[
+                  { key: 'none', label: 'Tanpa Diskon' },
+                  { key: 'percent', label: 'Diskon (%)' },
+                  { key: 'nominal', label: 'Diskon (Rp)' },
+                ].map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    className={`chip ${paymentModal.discountType === opt.key ? 'selected' : ''}`}
+                    onClick={() =>
+                      setPaymentModal((prev) => ({
+                        ...prev,
+                        discountType: opt.key,
+                        discountValue: opt.key === 'none' ? '' : prev.discountValue,
+                        error: '',
+                      }))
+                    }
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+
+              {paymentModal.discountType !== 'none' && (
+                <div style={{ marginBottom: '0.85rem' }}>
+                  <label htmlFor="tab-discount-input" className="sr-only">
+                    Nilai diskon
+                  </label>
+                  <input
+                    id="tab-discount-input"
+                    type="number"
+                    min="1"
+                    max={paymentModal.discountType === 'percent' ? 100 : undefined}
+                    className="input mono-num"
+                    placeholder={
+                      paymentModal.discountType === 'percent'
+                        ? 'Masukkan persen diskon (contoh: 10)'
+                        : 'Masukkan nominal diskon Rp (contoh: 10000)'
+                    }
+                    value={paymentModal.discountValue}
+                    onChange={(e) =>
+                      setPaymentModal((prev) => ({
+                        ...prev,
+                        discountValue: e.target.value,
+                        error: '',
+                      }))
+                    }
+                  />
+                </div>
+              )}
+
               <div
                 style={{
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
                   background: 'var(--surface-subtle)',
                   border: '1px solid var(--border)',
                   borderRadius: '8px',
@@ -1250,10 +1386,24 @@ export default function OrderPage() {
                   marginBottom: '1rem',
                 }}
               >
-                <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>Total Tagihan</span>
-                <strong className="mono-num" style={{ fontSize: '1.2rem', color: 'var(--primary-ink)' }}>
-                  {formatRupiah(order.total_price)}
-                </strong>
+                {discountAmount > 0 && (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: 'var(--muted)', marginBottom: '0.2rem' }}>
+                      <span>Subtotal</span>
+                      <span className="mono-num">{formatRupiah(subtotal)}</span>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#dc2626', fontWeight: 600, marginBottom: '0.35rem' }}>
+                      <span>Potongan Diskon</span>
+                      <span className="mono-num">-{formatRupiah(discountAmount)}</span>
+                    </div>
+                  </>
+                )}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 600, fontSize: '0.9rem' }}>Total Tagihan</span>
+                  <strong className="mono-num" style={{ fontSize: '1.2rem', color: 'var(--primary-ink)' }}>
+                    {formatRupiah(finalTotal)}
+                  </strong>
+                </div>
               </div>
 
               <div style={{ fontWeight: 700, fontSize: '0.88rem', marginBottom: '0.45rem' }}>

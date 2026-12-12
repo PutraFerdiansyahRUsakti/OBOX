@@ -75,6 +75,13 @@ export function updateMenuPhoto(menuId, imageUrl) {
   });
 }
 
+export function updateMenuDiscount(menuId, payload) {
+  return request(`/api/menu/${menuId}/discount`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
 export function fetchTickets(station) {
   const qs = station ? `?station=${encodeURIComponent(station)}` : '';
   return request(`/api/tickets${qs}`);

@@ -1,8 +1,11 @@
 const express = require('express');
 const pool = require('../db');
 const { requireRoles } = require('../middleware/auth');
+const { computeMenuDiscount } = require('../utils/discount');
 
 const router = express.Router();
+
+const VALID_DISCOUNT_TYPES = ['none', 'percent', 'nominal'];
 
 const PACKAGE_DRINK_OPTIONS = {
   'Es Teh Manis': { menuName: 'Teh Manis/Tawar (Ice)', label: 'Es Teh Manis' },
@@ -125,9 +128,10 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
   }
 
   try {
+    await pool.ensureDiscountSchema();
     await client.query('BEGIN');
 
-    // Ambil data menu termasuk station ('kitchen' | 'bar')
+    // Ambil data menu termasuk station ('kitchen' | 'bar') dan info diskon periode
     const uniqueMenuIds = [
       ...new Set(
         items
@@ -136,7 +140,9 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       ),
     ];
     const menuCheck = await client.query(
-      'SELECT id, name, category, price, station FROM menu_items WHERE id = ANY($1::int[])',
+      `SELECT id, name, category, price, station,
+              discount_type, discount_value, discount_start, discount_end
+       FROM menu_items WHERE id = ANY($1::int[])`,
       [uniqueMenuIds]
     );
 
@@ -164,14 +170,16 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
     }
 
     // Ekspansi item (menu biasa tetap 1 baris; Menu Paket dipecah ke komponen Kitchen + Bar)
+    const now = new Date();
     const expandedItems = [];
     for (const item of items) {
       const menuInfo = foundMenuMap.get(item.menu_item_id);
       if (menuInfo.category !== 'Menu Paket') {
+        const disc = computeMenuDiscount(menuInfo, now);
         expandedItems.push({
           menu_item_id: item.menu_item_id,
           quantity: item.quantity,
-          unit_price: null,
+          unit_price: disc.discount_active ? disc.effective_price : null,
           notes: item.notes,
           menuInfo,
         });
@@ -227,11 +235,12 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       const pkgTag = `Paket ${menuInfo.name}`;
       const foodNote = item.notes ? `${pkgTag} - ${item.notes}` : pkgTag;
 
-      // Harga paket dicatat di item makanan agar total tagihan & rekap tetap akurat sesuai harga paket
+      // Harga paket (otomatis terpotong jika sedang diskon periode) dicatat di item makanan
+      const pkgDisc = computeMenuDiscount(menuInfo, now);
       expandedItems.push({
         menu_item_id: foodInfo.id,
         quantity: item.quantity,
-        unit_price: menuInfo.price,
+        unit_price: pkgDisc.discount_active ? pkgDisc.effective_price : menuInfo.price,
         notes: foodNote,
         menuInfo: foodInfo,
       });
@@ -370,33 +379,45 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
  */
 router.get('/stats', requireRoles('manager'), async (req, res, next) => {
   try {
+    await pool.ensureDiscountSchema();
     const summaryRes = await pool.query(
-      `WITH today AS (SELECT business_date(NOW()) AS d)
+      `WITH today AS (SELECT business_date(NOW()) AS d),
+       order_totals AS (
+         SELECT
+           o.id,
+           o.tab_status,
+           o.created_at,
+           o.closed_at,
+           COALESCE(o.discount_amount, 0)::bigint AS discount_amount,
+           COALESCE(SUM(oi.quantity * COALESCE(oi.unit_price, m.price)), 0)::bigint AS subtotal
+         FROM orders o
+         LEFT JOIN order_items oi ON oi.order_id = o.id
+         LEFT JOIN menu_items m ON m.id = oi.menu_item_id
+         GROUP BY o.id
+       )
        SELECT
-         COUNT(DISTINCT CASE
-           WHEN o.tab_status = 'closed'
-            AND business_date(COALESCE(o.closed_at, o.created_at)) = today.d
-           THEN o.id END)::int AS orders_today,
-         COUNT(DISTINCT CASE
-           WHEN o.tab_status = 'closed'
-            AND date_trunc('month', business_date(COALESCE(o.closed_at, o.created_at))) = date_trunc('month', today.d)
-           THEN o.id END)::int AS orders_month,
+         COUNT(CASE
+           WHEN ot.tab_status = 'closed'
+            AND business_date(COALESCE(ot.closed_at, ot.created_at)) = today.d
+           THEN 1 END)::int AS orders_today,
+         COUNT(CASE
+           WHEN ot.tab_status = 'closed'
+            AND date_trunc('month', business_date(COALESCE(ot.closed_at, ot.created_at))) = date_trunc('month', today.d)
+           THEN 1 END)::int AS orders_month,
          COALESCE(SUM(CASE
-           WHEN o.tab_status = 'closed'
-            AND business_date(COALESCE(o.closed_at, o.created_at)) = today.d
-           THEN oi.quantity * COALESCE(oi.unit_price, m.price) ELSE 0 END), 0)::bigint AS gross_revenue_today,
+           WHEN ot.tab_status = 'closed'
+            AND business_date(COALESCE(ot.closed_at, ot.created_at)) = today.d
+           THEN GREATEST(0, ot.subtotal - ot.discount_amount) ELSE 0 END), 0)::bigint AS gross_revenue_today,
          COALESCE(SUM(CASE
-           WHEN o.tab_status = 'closed'
-            AND date_trunc('month', business_date(COALESCE(o.closed_at, o.created_at))) = date_trunc('month', today.d)
-           THEN oi.quantity * COALESCE(oi.unit_price, m.price) ELSE 0 END), 0)::bigint AS gross_revenue_month,
-         COUNT(DISTINCT CASE WHEN o.tab_status = 'open' THEN o.id END)::int AS open_tabs_count,
+           WHEN ot.tab_status = 'closed'
+            AND date_trunc('month', business_date(COALESCE(ot.closed_at, ot.created_at))) = date_trunc('month', today.d)
+           THEN GREATEST(0, ot.subtotal - ot.discount_amount) ELSE 0 END), 0)::bigint AS gross_revenue_month,
+         COUNT(CASE WHEN ot.tab_status = 'open' THEN 1 END)::int AS open_tabs_count,
          COALESCE(SUM(CASE
-           WHEN o.tab_status = 'open'
-           THEN oi.quantity * COALESCE(oi.unit_price, m.price) ELSE 0 END), 0)::bigint AS open_tabs_revenue
-       FROM orders o
-       CROSS JOIN today
-       LEFT JOIN order_items oi ON oi.order_id = o.id
-       LEFT JOIN menu_items m ON m.id = oi.menu_item_id`
+           WHEN ot.tab_status = 'open'
+           THEN ot.subtotal ELSE 0 END), 0)::bigint AS open_tabs_revenue
+       FROM order_totals ot
+       CROSS JOIN today`
     );
 
     const topMenuRes = await pool.query(
@@ -424,12 +445,12 @@ router.get('/stats', requireRoles('manager'), async (req, res, next) => {
            o.id,
            o.payment_breakdown,
            business_date(COALESCE(o.closed_at, o.created_at)) = today.d AS is_today,
-           COALESCE((
+           GREATEST(0, COALESCE((
              SELECT SUM(oi2.quantity * COALESCE(oi2.unit_price, m2.price))::bigint
              FROM order_items oi2
              JOIN menu_items m2 ON m2.id = oi2.menu_item_id
              WHERE oi2.order_id = o.id
-           ), 0) AS order_total
+           ), 0) - COALESCE(o.discount_amount, 0)) AS order_total
          FROM orders o
          CROSS JOIN today
          WHERE o.tab_status = 'closed'
@@ -506,8 +527,12 @@ router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next
   }
 
   try {
+    await pool.ensureDiscountSchema();
     let paymentMethod = null;
     let paymentBreakdown = null;
+    let discountType = 'none';
+    let discountValue = 0;
+    let discountAmount = 0;
 
     if (tabStatus === 'closed') {
       const totalRes = await pool.query(
@@ -528,7 +553,34 @@ router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next
         return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
       }
 
-      const orderTotal = Number(totalRes.rows[0].total_price);
+      const subtotal = Number(totalRes.rows[0].total_price);
+
+      const rawDiscountType = typeof req.body?.discount_type === 'string'
+        ? req.body.discount_type.trim().toLowerCase()
+        : 'none';
+      if (!VALID_DISCOUNT_TYPES.includes(rawDiscountType)) {
+        return res.status(400).json({ error: "discount_type harus 'none', 'percent', atau 'nominal'." });
+      }
+
+      discountType = rawDiscountType;
+      if (discountType !== 'none') {
+        const parsedDiscVal = Number(req.body?.discount_value);
+        if (!Number.isFinite(parsedDiscVal) || !Number.isInteger(parsedDiscVal) || parsedDiscVal <= 0) {
+          return res.status(400).json({ error: 'Nilai diskon harus bilangan bulat lebih dari 0.' });
+        }
+        if (discountType === 'percent') {
+          if (parsedDiscVal > 100) {
+            return res.status(400).json({ error: 'Diskon persen maksimal 100%.' });
+          }
+          discountValue = parsedDiscVal;
+          discountAmount = Math.round((subtotal * parsedDiscVal) / 100);
+        } else {
+          discountValue = parsedDiscVal;
+          discountAmount = Math.min(subtotal, parsedDiscVal);
+        }
+      }
+
+      const orderTotal = Math.max(0, subtotal - discountAmount);
       const rawMethod = typeof req.body?.payment_method === 'string'
         ? req.body.payment_method.trim().toLowerCase()
         : '';
@@ -584,10 +636,23 @@ router.patch('/:id/tab', requireRoles('kasir', 'manager'), async (req, res, next
        SET tab_status = $1::varchar,
            closed_at = CASE WHEN $1::text IN ('closed', 'cancelled') THEN NOW() ELSE NULL END,
            payment_method = $2::varchar,
-           payment_breakdown = $3::jsonb
-       WHERE id = $4
-       RETURNING id, daily_number, table_number, customer_name, tab_status, closed_at, payment_method, payment_breakdown, estimated_minutes, created_at`,
-      [tabStatus, paymentMethod, paymentBreakdown ? JSON.stringify(paymentBreakdown) : null, orderId]
+           payment_breakdown = $3::jsonb,
+           discount_type = $4::varchar,
+           discount_value = $5::integer,
+           discount_amount = $6::integer
+       WHERE id = $7
+       RETURNING id, daily_number, table_number, customer_name, tab_status, closed_at,
+                 payment_method, payment_breakdown, discount_type, discount_value, discount_amount,
+                 estimated_minutes, created_at`,
+      [
+        tabStatus,
+        paymentMethod,
+        paymentBreakdown ? JSON.stringify(paymentBreakdown) : null,
+        discountType,
+        discountValue,
+        discountAmount,
+        orderId,
+      ]
     );
 
     if (updatedRes.rows.length === 0) {
@@ -730,6 +795,7 @@ router.delete('/:orderId/items/:itemId', requireRoles('kasir', 'manager'), async
  */
 router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
   try {
+    await pool.ensureDiscountSchema();
     const { tab_status: tabStatus } = req.query;
     if (tabStatus !== undefined && !['open', 'closed', 'cancelled'].includes(tabStatus)) {
       return res.status(400).json({ error: "Parameter tab_status harus 'open', 'closed', atau 'cancelled'." });
@@ -758,6 +824,9 @@ router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
          o.closed_at,
          o.payment_method,
          o.payment_breakdown,
+         COALESCE(o.discount_type, 'none') AS discount_type,
+         COALESCE(o.discount_value, 0) AS discount_value,
+         COALESCE(o.discount_amount, 0) AS discount_amount,
          o.estimated_minutes,
          o.created_at,
          COALESCE((
@@ -765,7 +834,13 @@ router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
            FROM order_items oi2
            JOIN menu_items m2 ON m2.id = oi2.menu_item_id
            WHERE oi2.order_id = o.id
-         ), 0) AS total_price,
+         ), 0) AS subtotal,
+         GREATEST(0, COALESCE((
+           SELECT SUM(oi2.quantity * COALESCE(oi2.unit_price, m2.price))::bigint
+           FROM order_items oi2
+           JOIN menu_items m2 ON m2.id = oi2.menu_item_id
+           WHERE oi2.order_id = o.id
+         ), 0) - COALESCE(o.discount_amount, 0)) AS total_price,
          COALESCE(
            json_agg(
              json_build_object(
@@ -806,7 +881,15 @@ router.get('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       params
     );
 
-    return res.json(result.rows.map((r) => ({ ...r, total_price: Number(r.total_price) })));
+    return res.json(
+      result.rows.map((r) => ({
+        ...r,
+        subtotal: Number(r.subtotal),
+        discount_value: Number(r.discount_value || 0),
+        discount_amount: Number(r.discount_amount || 0),
+        total_price: Number(r.total_price),
+      }))
+    );
   } catch (err) {
     return next(err);
   }

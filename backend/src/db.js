@@ -20,4 +20,26 @@ pool.on('error', (err) => {
   console.error('Unexpected error on idle PostgreSQL client:', err);
 });
 
+let discountSchemaPromise = null;
+
+pool.ensureDiscountSchema = function ensureDiscountSchema() {
+  if (!discountSchemaPromise) {
+    discountSchemaPromise = pool
+      .query(`
+        ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_type VARCHAR(10) NOT NULL DEFAULT 'none';
+        ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_value INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_start TIMESTAMPTZ;
+        ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_end TIMESTAMPTZ;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_type VARCHAR(10) NOT NULL DEFAULT 'none';
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_value INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount INTEGER NOT NULL DEFAULT 0;
+      `)
+      .catch((err) => {
+        discountSchemaPromise = null;
+        throw err;
+      });
+  }
+  return discountSchemaPromise;
+};
+
 module.exports = pool;

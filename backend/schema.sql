@@ -12,6 +12,12 @@ CREATE TABLE IF NOT EXISTS menu_items (
 );
 
 ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS image_url TEXT;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_type VARCHAR(10) NOT NULL DEFAULT 'none';
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_value INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_start TIMESTAMPTZ;
+ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_end TIMESTAMPTZ;
+ALTER TABLE menu_items DROP CONSTRAINT IF EXISTS menu_items_discount_type_check;
+ALTER TABLE menu_items ADD CONSTRAINT menu_items_discount_type_check CHECK (discount_type IN ('none', 'percent', 'nominal'));
 
 CREATE TABLE IF NOT EXISTS orders (
     id SERIAL PRIMARY KEY,
@@ -32,6 +38,11 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20);
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_breakdown JSONB;
 ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_tab_status_check;
 ALTER TABLE orders ADD CONSTRAINT orders_tab_status_check CHECK (tab_status IN ('open', 'closed', 'cancelled'));
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_type VARCHAR(10) NOT NULL DEFAULT 'none';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_value INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS discount_amount INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_discount_type_check;
+ALTER TABLE orders ADD CONSTRAINT orders_discount_type_check CHECK (discount_type IN ('none', 'percent', 'nominal'));
 ALTER TABLE orders DROP CONSTRAINT IF EXISTS orders_payment_method_check;
 ALTER TABLE orders ADD CONSTRAINT orders_payment_method_check
     CHECK (payment_method IS NULL OR payment_method IN ('qris', 'debit', 'cash', 'gopay', 'shopeepay', 'mixed'));
