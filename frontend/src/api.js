@@ -68,6 +68,19 @@ export function fetchMenu(station) {
   return request(`/api/menu${qs}`);
 }
 
+export function createMenuItem(payload) {
+  return request('/api/menu', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteMenuItem(menuId) {
+  return request(`/api/menu/${menuId}`, {
+    method: 'DELETE',
+  });
+}
+
 export function updateMenuPhoto(menuId, imageUrl) {
   return request(`/api/menu/${menuId}/photo`, {
     method: 'PATCH',

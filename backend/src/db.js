@@ -26,6 +26,7 @@ pool.ensureDiscountSchema = function ensureDiscountSchema() {
   if (!discountSchemaPromise) {
     discountSchemaPromise = pool
       .query(`
+        ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;
         ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_type VARCHAR(10) NOT NULL DEFAULT 'none';
         ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_value INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE menu_items ADD COLUMN IF NOT EXISTS discount_start TIMESTAMPTZ;

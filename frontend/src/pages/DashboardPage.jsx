@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   PAYMENT_METHODS,
   createDiscountCampaign,
+  createMenuItem,
   deleteDiscountCampaign,
+  deleteMenuItem,
   fetchDiscountCampaigns,
   fetchMenu,
   fetchOrders,
@@ -90,6 +92,9 @@ export default function DashboardPage() {
   const [campaignMessage, setCampaignMessage] = useState('');
   const [campaignModal, setCampaignModal] = useState(null); // { id, name, discountType, discountValue, startAt, endAt, isActive, itemIds, itemSearch, error }
   const [campaignSaving, setCampaignSaving] = useState(false);
+  const [addMenuModal, setAddMenuModal] = useState(null); // { name, category, price, station, imageUrl, error }
+  const [addMenuSaving, setAddMenuSaving] = useState(false);
+  const [deletingMenuId, setDeletingMenuId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [connected, setConnected] = useState(false);
@@ -208,6 +213,11 @@ export default function DashboardPage() {
       (m) => m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q)
     );
   }, [menuList, menuSearch]);
+
+  const existingCategories = useMemo(() => {
+    const cats = [...new Set(menuList.map((m) => m.category).filter((c) => c && c !== 'Menu Paket'))];
+    return cats.sort((a, b) => a.localeCompare(b));
+  }, [menuList]);
 
   async function handleCutoffSubmit(event) {
     event.preventDefault();
@@ -370,6 +380,90 @@ export default function DashboardPage() {
       await refreshMenuAndCampaigns();
     } catch (err) {
       setError(err.message);
+    }
+  }
+
+  function openAddMenuModal() {
+    setAddMenuModal({
+      name: '',
+      category: existingCategories[0] || 'Makanan',
+      price: '',
+      station: 'kitchen',
+      imageUrl: '',
+      error: '',
+    });
+  }
+
+  async function handleAddMenuFile(file) {
+    if (!file) return;
+    try {
+      const dataUrl = await compressImageToDataUrl(file);
+      setAddMenuModal((prev) => (prev ? { ...prev, imageUrl: dataUrl, error: '' } : null));
+    } catch (err) {
+      setAddMenuModal((prev) => (prev ? { ...prev, error: err.message } : null));
+    }
+  }
+
+  async function handleCreateMenu(e) {
+    e.preventDefault();
+    if (!addMenuModal) return;
+    const name = addMenuModal.name.trim();
+    const category = addMenuModal.category.trim();
+    const price = parseInt(String(addMenuModal.price || '').replace(/\D/g, ''), 10);
+
+    if (!name) {
+      setAddMenuModal((prev) => ({ ...prev, error: 'Nama menu wajib diisi.' }));
+      return;
+    }
+    if (!category) {
+      setAddMenuModal((prev) => ({ ...prev, error: 'Kategori menu wajib diisi.' }));
+      return;
+    }
+    if (!Number.isInteger(price) || price < 0) {
+      setAddMenuModal((prev) => ({ ...prev, error: 'Harga menu wajib diisi (angka >= 0).' }));
+      return;
+    }
+
+    setAddMenuSaving(true);
+    setPhotoMessage('');
+    try {
+      const created = await createMenuItem({
+        name,
+        category,
+        price,
+        station: addMenuModal.station,
+        image_url: addMenuModal.imageUrl || null,
+      });
+      setMenuList((prev) =>
+        [...prev, created].sort(
+          (a, b) => a.category.localeCompare(b.category) || a.name.localeCompare(b.name)
+        )
+      );
+      setPhotoMessage(`Menu baru "${created.name}" (${formatRupiah(created.price)}) berhasil ditambahkan.`);
+      setAddMenuModal(null);
+    } catch (err) {
+      setAddMenuModal((prev) => ({ ...prev, error: err.message }));
+    } finally {
+      setAddMenuSaving(false);
+    }
+  }
+
+  async function handleDeleteMenu(menuItem) {
+    if (!window.confirm(`Hapus menu "${menuItem.name}" dari daftar menu? Riwayat transaksi lama tetap tersimpan.`)) {
+      return;
+    }
+    setDeletingMenuId(menuItem.id);
+    setPhotoMessage('');
+    setError('');
+    try {
+      await deleteMenuItem(menuItem.id);
+      setMenuList((prev) => prev.filter((m) => m.id !== menuItem.id));
+      setPhotoMessage(`Menu "${menuItem.name}" berhasil dihapus.`);
+      await refreshMenuAndCampaigns();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setDeletingMenuId(null);
     }
   }
 
@@ -752,27 +846,32 @@ export default function DashboardPage() {
         )}
       </section>
 
-      {/* Bagian Kelola Foto Menu (Khusus Manager) */}
+      {/* Bagian Kelola Menu & Foto Menu (Khusus Manager) */}
       <section style={{ marginTop: '1.75rem' }}>
         <div className="page-header">
           <div>
-            <h2 style={{ margin: 0, fontSize: '1.25rem' }}>Kelola Foto Menu (Khusus Manager)</h2>
+            <h2 style={{ margin: 0, fontSize: '1.25rem' }}>Kelola Menu &amp; Foto Menu (Khusus Manager)</h2>
             <div style={{ fontSize: '0.84rem', color: 'var(--muted)' }}>
-              Unggah foto menu agar tampil di layar Order kasir/waiter. Gambar otomatis dikompres agar cepat dimuat.
+              Tambah menu baru atau unggah foto menu agar langsung tampil di layar Order kasir/waiter.
             </div>
           </div>
-          <div style={{ minWidth: '240px' }}>
-            <label htmlFor="manager-menu-search" className="sr-only">
-              Cari menu untuk atur foto
-            </label>
-            <input
-              id="manager-menu-search"
-              type="text"
-              className="input"
-              placeholder="Cari nama atau kategori menu..."
-              value={menuSearch}
-              onChange={(e) => setMenuSearch(e.target.value)}
-            />
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ minWidth: '220px' }}>
+              <label htmlFor="manager-menu-search" className="sr-only">
+                Cari menu untuk atur foto
+              </label>
+              <input
+                id="manager-menu-search"
+                type="text"
+                className="input"
+                placeholder="Cari nama atau kategori menu..."
+                value={menuSearch}
+                onChange={(e) => setMenuSearch(e.target.value)}
+              />
+            </div>
+            <button type="button" className="btn btn-primary" onClick={openAddMenuModal}>
+              + Tambah Menu
+            </button>
           </div>
         </div>
 
@@ -853,12 +952,20 @@ export default function DashboardPage() {
                   <button
                     type="button"
                     className="btn btn-secondary btn-compact"
-                    disabled={photoUploadingId === item.id}
+                    disabled={photoUploadingId === item.id || deletingMenuId === item.id}
                     onClick={() => handlePhotoRemove(item)}
                   >
-                    Hapus
+                    Hapus Foto
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="btn btn-danger btn-compact"
+                  disabled={photoUploadingId === item.id || deletingMenuId === item.id}
+                  onClick={() => handleDeleteMenu(item)}
+                >
+                  {deletingMenuId === item.id ? '...' : 'Hapus Menu'}
+                </button>
               </div>
             </div>
           ))}
@@ -872,11 +979,12 @@ export default function DashboardPage() {
 
       {/* Modal Buat / Edit Periode Diskon & Pilih Banyak Item (Manager) */}
       {campaignModal && (() => {
+        const promoEligibleMenu = menuList.filter((m) => m.category !== 'Menu Paket');
         const q = campaignModal.itemSearch.trim().toLowerCase();
         const pickerItems = q
-          ? menuList.filter((m) => m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q))
-          : menuList;
-        const selectedMenuObjects = menuList.filter((m) => campaignModal.itemIds.includes(m.id));
+          ? promoEligibleMenu.filter((m) => m.name.toLowerCase().includes(q) || m.category.toLowerCase().includes(q))
+          : promoEligibleMenu;
+        const selectedMenuObjects = promoEligibleMenu.filter((m) => campaignModal.itemIds.includes(m.id));
 
         return (
           <div
@@ -1035,6 +1143,10 @@ export default function DashboardPage() {
                   </div>
                 )}
 
+                <div style={{ fontSize: '0.76rem', color: 'var(--muted)', marginBottom: '0.45rem' }}>
+                  Catatan: Menu Paket (OBOX 1/2/3, Sambal 1/2, BBC, BBB) dikecualikan dari promo diskon.
+                </div>
+
                 <input
                   type="text"
                   className="input"
@@ -1116,6 +1228,161 @@ export default function DashboardPage() {
           </div>
         );
       })()}
+
+      {/* Modal Tambah Menu Baru (Manager) */}
+      {addMenuModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !addMenuSaving && setAddMenuModal(null)}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="add-menu-modal-title"
+        >
+          <form
+            className="modal-box card-elevated"
+            onSubmit={handleCreateMenu}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="add-menu-modal-title" style={{ margin: '0 0 0.25rem 0', fontSize: '1.15rem' }}>
+              Tambah Menu Baru
+            </h2>
+            <div style={{ fontSize: '0.84rem', color: 'var(--muted)', marginBottom: '0.85rem' }}>
+              Menu baru akan langsung muncul di katalog Kasir dan diarahkan ke stasiun Kitchen/Bar sesuai pilihan.
+            </div>
+
+            <div style={{ marginBottom: '0.7rem' }}>
+              <label htmlFor="new-menu-name" style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: '0.25rem' }}>
+                Nama Menu *
+              </label>
+              <input
+                id="new-menu-name"
+                type="text"
+                className="input"
+                placeholder="Contoh: Nasi Goreng Spesial"
+                value={addMenuModal.name}
+                onChange={(e) => setAddMenuModal((prev) => ({ ...prev, name: e.target.value, error: '' }))}
+              />
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '0.65rem', marginBottom: '0.7rem' }}>
+              <div>
+                <label htmlFor="new-menu-category" style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: '0.25rem' }}>
+                  Kategori *
+                </label>
+                <input
+                  id="new-menu-category"
+                  type="text"
+                  list="existing-menu-categories"
+                  className="input"
+                  placeholder="Pilih atau ketik kategori baru"
+                  value={addMenuModal.category}
+                  onChange={(e) => setAddMenuModal((prev) => ({ ...prev, category: e.target.value, error: '' }))}
+                />
+                <datalist id="existing-menu-categories">
+                  {existingCategories.map((cat) => (
+                    <option key={cat} value={cat} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div>
+                <label htmlFor="new-menu-price" style={{ display: 'block', fontWeight: 600, fontSize: '0.85rem', marginBottom: '0.25rem' }}>
+                  Harga (Rp) *
+                </label>
+                <input
+                  id="new-menu-price"
+                  type="number"
+                  min="0"
+                  className="input mono-num"
+                  placeholder="Contoh: 25000"
+                  value={addMenuModal.price}
+                  onChange={(e) => setAddMenuModal((prev) => ({ ...prev, price: e.target.value, error: '' }))}
+                />
+              </div>
+            </div>
+
+            <div style={{ marginBottom: '0.8rem' }}>
+              <div style={{ fontWeight: 600, fontSize: '0.85rem', marginBottom: '0.35rem' }}>
+                Stasiun Persiapan *
+              </div>
+              <div className="table-chips" style={{ marginBottom: 0 }}>
+                {[
+                  { key: 'kitchen', label: 'Kitchen (Makanan)' },
+                  { key: 'bar', label: 'Bar (Minuman / Roti Bakar)' },
+                ].map((st) => (
+                  <button
+                    key={st.key}
+                    type="button"
+                    className={`chip ${addMenuModal.station === st.key ? 'selected' : ''}`}
+                    onClick={() => setAddMenuModal((prev) => ({ ...prev, station: st.key, error: '' }))}
+                  >
+                    {st.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div style={{ marginBottom: '0.85rem' }}>
+              <div style={{ fontWeight: 600, fontSize: '0.85rem', marginBottom: '0.35rem' }}>
+                Foto Menu (Opsional)
+              </div>
+              {addMenuModal.imageUrl && (
+                <div style={{ marginBottom: '0.5rem' }}>
+                  <img
+                    src={addMenuModal.imageUrl}
+                    alt="Preview menu baru"
+                    style={{ width: '100%', maxHeight: '150px', objectFit: 'cover', borderRadius: '8px', border: '1px solid var(--border)' }}
+                  />
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <label className="btn btn-secondary btn-compact" style={{ cursor: 'pointer' }}>
+                  {addMenuModal.imageUrl ? 'Ganti Foto' : 'Pilih Foto'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      handleAddMenuFile(file);
+                    }}
+                  />
+                </label>
+                {addMenuModal.imageUrl && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-compact"
+                    onClick={() => setAddMenuModal((prev) => ({ ...prev, imageUrl: '' }))}
+                  >
+                    Hapus Foto
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {addMenuModal.error && (
+              <div className="alert alert-error" style={{ marginBottom: '0.75rem' }}>
+                {addMenuModal.error}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={addMenuSaving}
+                onClick={() => setAddMenuModal(null)}
+              >
+                Batal
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={addMenuSaving}>
+                {addMenuSaving ? 'Menyimpan...' : 'Simpan Menu'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

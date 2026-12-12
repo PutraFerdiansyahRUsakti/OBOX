@@ -156,9 +156,20 @@ router.post('/', requireRoles('manager'), async (req, res, next) => {
     const campaignId = insertRes.rows[0].id;
 
     if (data.itemIds.length > 0) {
+      const pkgCheck = await client.query(
+        `SELECT name FROM menu_items WHERE id = ANY($1::int[]) AND category = 'Menu Paket'`,
+        [data.itemIds]
+      );
+      if (pkgCheck.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Menu Paket (${pkgCheck.rows.map((r) => r.name).join(', ')}) tidak dapat dimasukkan ke dalam periode diskon.`,
+        });
+      }
+
       await client.query(
         `INSERT INTO discount_campaign_items (campaign_id, menu_item_id)
-         SELECT $1, id FROM menu_items WHERE id = ANY($2::int[])
+         SELECT $1, id FROM menu_items WHERE id = ANY($2::int[]) AND category <> 'Menu Paket'
          ON CONFLICT DO NOTHING`,
         [campaignId, data.itemIds]
       );
@@ -216,9 +227,20 @@ router.put('/:id', requireRoles('manager'), async (req, res, next) => {
     await client.query('DELETE FROM discount_campaign_items WHERE campaign_id = $1', [campaignId]);
 
     if (data.itemIds.length > 0) {
+      const pkgCheck = await client.query(
+        `SELECT name FROM menu_items WHERE id = ANY($1::int[]) AND category = 'Menu Paket'`,
+        [data.itemIds]
+      );
+      if (pkgCheck.rows.length > 0) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({
+          error: `Menu Paket (${pkgCheck.rows.map((r) => r.name).join(', ')}) tidak dapat dimasukkan ke dalam periode diskon.`,
+        });
+      }
+
       await client.query(
         `INSERT INTO discount_campaign_items (campaign_id, menu_item_id)
-         SELECT $1, id FROM menu_items WHERE id = ANY($2::int[])
+         SELECT $1, id FROM menu_items WHERE id = ANY($2::int[]) AND category <> 'Menu Paket'
          ON CONFLICT DO NOTHING`,
         [campaignId, data.itemIds]
       );

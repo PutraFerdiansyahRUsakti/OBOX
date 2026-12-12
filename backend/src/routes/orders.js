@@ -236,14 +236,13 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       const pkgTag = `Paket ${menuInfo.name}`;
       const foodNote = item.notes ? `${pkgTag} - ${item.notes}` : pkgTag;
 
-      // Harga paket (otomatis terpotong jika masuk kampanye diskon aktif) dicatat di item makanan
-      const pkgDisc = computeBestCampaignDiscount(menuInfo.price, activeCampaignMap.get(menuInfo.id));
+      // Menu Paket tidak mengikuti promo/kampanye diskon, selalu memakai harga paket resmi
       expandedItems.push({
         menu_item_id: foodInfo.id,
         quantity: item.quantity,
-        unit_price: pkgDisc.discount_active ? pkgDisc.effective_price : menuInfo.price,
-        original_price: pkgDisc.discount_active ? menuInfo.price : null,
-        promo_name: pkgDisc.discount_active ? pkgDisc.promo_name : null,
+        unit_price: menuInfo.price,
+        original_price: null,
+        promo_name: null,
         notes: foodNote,
         menuInfo: foodInfo,
       });

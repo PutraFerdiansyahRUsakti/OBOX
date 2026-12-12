@@ -91,6 +91,12 @@ async function getActiveCampaignMapByMenuId(dbClient, menuIds = null, now = new 
 }
 
 function enrichMenuItemWithCampaigns(row, campaignMap) {
+  if (row?.category === 'Menu Paket') {
+    return {
+      ...row,
+      ...computeBestCampaignDiscount(row.price, []),
+    };
+  }
   const campaigns = campaignMap ? campaignMap.get(row.id) || [] : [];
   return {
     ...row,
