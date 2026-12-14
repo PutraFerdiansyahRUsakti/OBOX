@@ -17,7 +17,6 @@ const NAV_ITEMS = [
 ];
 
 export default function Navbar({ user, onLogout }) {
-  const [showGuide, setShowGuide] = useState(false);
   const [soundOn, setSoundOn] = useState(isSoundEnabled);
   const [unlocked, setUnlocked] = useState(isAudioUnlocked);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -44,20 +43,8 @@ export default function Navbar({ user, onLogout }) {
     }
   }
 
-  useEffect(() => {
-    if (!showGuide) return;
-    function handleKeyDown(e) {
-      if (e.key === 'Escape') {
-        setShowGuide(false);
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [showGuide]);
-
   return (
-    <>
-      <header className="navbar">
+    <header className="navbar">
         <div className="navbar-top">
           <div className="brand">
             <img
@@ -119,16 +106,6 @@ export default function Navbar({ user, onLogout }) {
                 {!soundOn ? 'Suara: Mati' : unlocked ? 'Suara: Aktif' : 'Aktifkan Suara'}
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-secondary btn-compact"
-              onClick={() => {
-                setShowGuide(true);
-                setMobileMenuOpen(false);
-              }}
-            >
-              Panduan
-            </button>
             {user && (
               <>
                 <span className="user-pill">
@@ -149,41 +126,5 @@ export default function Navbar({ user, onLogout }) {
           </div>
         </div>
       </header>
-
-      {showGuide && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setShowGuide(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="guide-modal-title"
-        >
-          <div className="modal-box card-elevated" onClick={(e) => e.stopPropagation()}>
-            <h2 id="guide-modal-title" style={{ marginTop: 0 }}>
-              Panduan Penggunaan OBoxResto&amp;Cafe
-            </h2>
-            <ol style={{ paddingLeft: '1.2rem', lineHeight: 1.6 }}>
-              <li>
-                <strong>Waiter / Kasir (/order &amp; /bar):</strong> Pilih nomor meja, isi nama pelanggan (opsional), pilih menu beserta catatan khusus bila ada, lalu klik <strong>Kirim Pesanan</strong>. Minuman dan Roti Bakar ditangani di layar <strong>/bar</strong>.
-              </li>
-              <li>
-                <strong>Open / Closed Tab &amp; Batal:</strong> Gunakan tab <strong>Open &amp; Closed Tab</strong> untuk menambah item ke meja yang masih terbuka, menutup tab saat sudah bayar, atau membatalkan pesanan bila pelanggan batal.
-              </li>
-              <li>
-                <strong>Dapur (/kitchen):</strong> Pesanan makanan masuk otomatis berurutan (FIFO). Klik <strong>Mulai Masak</strong> (Cooking), lalu klik <strong>Tandai Ready to Serve</strong>.
-              </li>
-              <li>
-                <strong>Manager (/dashboard):</strong> Memantau seluruh pesanan aktif, rekap penghasilan kotor (Closed Tab), menu terlaris, serta upload foto menu.
-              </li>
-            </ol>
-            <div style={{ textAlign: 'right', marginTop: '1rem' }}>
-              <button type="button" className="btn btn-primary" onClick={() => setShowGuide(false)}>
-                Mengerti
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </>
   );
 }

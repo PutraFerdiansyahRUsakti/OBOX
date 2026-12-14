@@ -13,6 +13,7 @@ import {
   formatTime,
   markAllTicketsServed,
   markTicketServed,
+  parseOrderText,
   updateOrderTabStatus,
 } from '../api';
 import { createRoomSocket } from '../socket';
@@ -41,8 +42,11 @@ export default function OrderPage() {
   const [submitError, setSubmitError] = useState('');
   const [submitSuccess, setSubmitSuccess] = useState('');
 
-  const [estimateMinutes, setEstimateMinutes] = useState(null);
+  const [estimateInfo, setEstimateInfo] = useState(null);
   const [estimating, setEstimating] = useState(false);
+  const [aiOrderText, setAiOrderText] = useState('');
+  const [parsingAi, setParsingAi] = useState(false);
+  const [aiParseFeedback, setAiParseFeedback] = useState(null); // { type, message }
 
   const [readyKitchenTickets, setReadyKitchenTickets] = useState([]);
   const [socketConnected, setSocketConnected] = useState(false);
@@ -293,7 +297,7 @@ export default function OrderPage() {
       }
       return next;
     });
-    setEstimateMinutes(null);
+    setEstimateInfo(null);
   }
 
   function handleMenuPlus(item) {
@@ -324,13 +328,76 @@ export default function OrderPage() {
     setEstimating(true);
     try {
       const res = await estimateOrderTime(
-        cartItems.map((i) => ({ menu_item_id: i.id, quantity: i.quantity }))
+        cartItems.map((i) => ({ menu_item_id: i.id, name: i.name, quantity: i.quantity }))
       );
-      setEstimateMinutes(res.estimated_minutes);
+      setEstimateInfo(res);
     } catch {
-      setEstimateMinutes(null);
+      setEstimateInfo(null);
     } finally {
       setEstimating(false);
+    }
+  }
+
+  async function handleParseAiOrder() {
+    const trimmed = aiOrderText.trim();
+    if (trimmed.length < 2) {
+      setAiParseFeedback({ type: 'error', message: 'Ketik catatan pesanan terlebih dahulu (misal: Meja 5 pesan 2 nasi goreng telur 1 es teh).' });
+      return;
+    }
+
+    setParsingAi(true);
+    setAiParseFeedback(null);
+    try {
+      const res = await parseOrderText(trimmed);
+      const parsedItems = Array.isArray(res.items) ? res.items : [];
+
+      if (res.table_number && !activeTabOrder) {
+        setTableNumber(String(res.table_number));
+      }
+
+      if (parsedItems.length === 0) {
+        const unmatchedNote = res.unmatched_text?.length
+          ? ` Tidak dikenali: ${res.unmatched_text.join(', ')}.`
+          : '';
+        setAiParseFeedback({
+          type: 'error',
+          message: `Tidak ada menu yang cocok ditemukan.${unmatchedNote}`,
+        });
+        return;
+      }
+
+      setCart((prev) => {
+        const next = { ...prev };
+        for (const it of parsedItems) {
+          const key = String(it.menu_item_id);
+          const existing = next[key];
+          next[key] = {
+            menuItemId: it.menu_item_id,
+            selectedMenuItemId: existing?.selectedMenuItemId || null,
+            selectedName: existing?.selectedName || null,
+            selectedDrink: existing?.selectedDrink || null,
+            quantity: (existing?.quantity || 0) + (Number(it.quantity) || 1),
+          };
+        }
+        return next;
+      });
+      setEstimateInfo(null);
+
+      const summary = parsedItems.map((it) => `${it.name} x${it.quantity}`).join(', ');
+      const tableNote = res.table_number && !activeTabOrder ? `Meja ${res.table_number} • ` : '';
+      const unmatchedNote = res.unmatched_text?.length
+        ? ` | Belum cocok: ${res.unmatched_text.join(', ')}`
+        : '';
+      const msg = `${tableNote}Ditambahkan (${res.source === 'gemini' ? 'Gemini AI' : 'Parser'}): ${summary}${unmatchedNote}`;
+
+      setAiParseFeedback({ type: 'success', message: msg });
+      showToast({ type: 'success', title: 'Ekstrak Pesanan AI', message: msg });
+      setAiOrderText('');
+    } catch (err) {
+      setAiParseFeedback({ type: 'error', message: err.message });
+      showToast({ type: 'error', title: 'Gagal Ekstrak AI', message: err.message, sound: true });
+    } finally {
+      setParsingAi(false);
     }
   }
 
@@ -358,6 +425,7 @@ export default function OrderPage() {
         order_id: activeTabOrder ? activeTabOrder.id : undefined,
         table_number: activeTabOrder ? activeTabOrder.table_number : tableNumber.trim(),
         customer_name: activeTabOrder ? activeTabOrder.customer_name : customerName.trim() || null,
+        estimated_minutes: estimateInfo?.source === 'ai' ? estimateInfo.estimated_minutes : undefined,
         items: cartItems.map((i) => ({
           menu_item_id: i.id,
           selected_menu_item_id: i.selectedMenuItemId || undefined,
@@ -383,7 +451,7 @@ export default function OrderPage() {
       setActiveTabOrder(null);
       setCustomerName('');
       setTableNumber('');
-      setEstimateMinutes(null);
+      setEstimateInfo(null);
       setMobileCartOpen(false);
       loadOrderTabs();
     } catch (err) {
@@ -670,6 +738,57 @@ export default function OrderPage() {
         <div className="grid-order">
         {/* Kiri: Daftar Menu */}
         <div className="card menu-panel">
+          {/* Input Cepat AI (Gemini / Parser) */}
+          <div
+            style={{
+              background: '#fff7ed',
+              border: '1px solid #fed7aa',
+              borderRadius: '10px',
+              padding: '0.65rem 0.75rem',
+              marginBottom: '0.75rem',
+            }}
+          >
+            <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--primary-ink)', marginBottom: '0.35rem' }}>
+              Input Cepat AI (Teks Bebas)
+            </div>
+            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+              <input
+                type="text"
+                className="input"
+                style={{ flex: 1, minWidth: '180px', background: '#ffffff' }}
+                placeholder="Contoh: Meja 5 pesan 2 nasi goreng telur sama 1 es teh"
+                value={aiOrderText}
+                onChange={(e) => setAiOrderText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleParseAiOrder();
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-compact"
+                disabled={parsingAi || aiOrderText.trim().length < 2}
+                onClick={handleParseAiOrder}
+              >
+                {parsingAi ? 'Memproses...' : 'Ekstrak AI'}
+              </button>
+            </div>
+            {aiParseFeedback && (
+              <div
+                style={{
+                  marginTop: '0.4rem',
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  color: aiParseFeedback.type === 'error' ? '#b91c1c' : '#065f46',
+                }}
+              >
+                {aiParseFeedback.message}
+              </div>
+            )}
+          </div>
+
           <label htmlFor="menu-search" className="sr-only">
             Cari menu
           </label>
@@ -997,9 +1116,28 @@ export default function OrderPage() {
             <span>{formatRupiah(totalPrice)}</span>
           </div>
 
-          {estimateMinutes !== null && (
-            <div className="alert alert-info" style={{ marginBottom: '0.75rem', padding: '0.55rem 0.75rem' }}>
-              Perkiraan waktu (stub): <strong>~{estimateMinutes} menit</strong>
+          {estimateInfo !== null && (
+            <div className="alert alert-info" style={{ marginBottom: '0.75rem', padding: '0.55rem 0.75rem', fontSize: '0.84rem' }}>
+              {estimateInfo.source === 'ai' ? (
+                <>
+                  <div>
+                    Estimasi AI: <strong>~{estimateInfo.estimated_minutes} menit</strong>
+                    {estimateInfo.estimated_range
+                      ? ` (${estimateInfo.estimated_range.min}–${estimateInfo.estimated_range.max} mnt)`
+                      : ''}
+                  </div>
+                  <div style={{ fontSize: '0.75rem', opacity: 0.85, marginTop: '0.15rem' }}>
+                    Model: {estimateInfo.model_used} &bull; Antrean aktif: {estimateInfo.current_queue} tiket
+                  </div>
+                </>
+              ) : (
+                <>
+                  Estimasi cadangan: <strong>~{estimateInfo.estimated_minutes} menit</strong>
+                  <div style={{ fontSize: '0.74rem', opacity: 0.85, marginTop: '0.1rem' }}>
+                    (Layanan AI belum aktif di server)
+                  </div>
+                </>
+              )}
             </div>
           )}
 

@@ -2,6 +2,7 @@ const express = require('express');
 const pool = require('../db');
 const { requireRoles } = require('../middleware/auth');
 const { computeBestCampaignDiscount, getActiveCampaignMapByMenuId } = require('../utils/discount');
+const { getActiveQueueCount, getAiServiceUrl, getJakartaHour, requestPrepTimePrediction } = require('../utils/aiClient');
 
 const router = express.Router();
 
@@ -287,12 +288,40 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
       );
       const dailyNumber = dailyRes.rows[0].next_num;
 
-      // 2. Simpan order induk (default tab_status = 'open')
+      // 2. Hitung estimasi waktu AI (gunakan nilai dari payload bila sudah dihitung, atau panggil AI service)
+      let estimatedMinutes = null;
+      const rawEst = Number(req.body?.estimated_minutes);
+      if (Number.isInteger(rawEst) && rawEst >= 1 && rawEst <= 180) {
+        estimatedMinutes = rawEst;
+      } else if (getAiServiceUrl()) {
+        try {
+          const aiItems = expandedItems
+            .filter((entry) => entry.menuInfo?.name)
+            .map((entry) => ({ nama_menu: entry.menuInfo.name, qty: entry.quantity }));
+          if (aiItems.length > 0) {
+            const currentQueue = await getActiveQueueCount(client);
+            const aiRes = await requestPrepTimePrediction({
+              items: aiItems,
+              orderHour: getJakartaHour(),
+              currentQueue,
+              timeoutMs: 3500,
+            });
+            const pred = Math.max(1, Math.round(Number(aiRes.estimated_minutes)));
+            if (Number.isInteger(pred) && pred >= 1 && pred <= 180) {
+              estimatedMinutes = pred;
+            }
+          }
+        } catch {
+          // Non-blocking: order tetap dibuat meski AI service sedang offline
+        }
+      }
+
+      // 3. Simpan order induk (default tab_status = 'open')
       const orderResult = await client.query(
-        `INSERT INTO orders (daily_number, table_number, customer_name)
-         VALUES ($1, $2, $3)
+        `INSERT INTO orders (daily_number, table_number, customer_name, estimated_minutes)
+         VALUES ($1, $2, $3, $4)
          RETURNING id, daily_number, table_number, customer_name, tab_status, closed_at, estimated_minutes, created_at`,
-        [dailyNumber, tableNumber, customerName]
+        [dailyNumber, tableNumber, customerName, estimatedMinutes]
       );
       createdOrder = orderResult.rows[0];
     }
@@ -349,6 +378,7 @@ router.post('/', requireRoles('kasir', 'manager'), async (req, res, next) => {
         daily_number: createdOrder.daily_number,
         table_number: createdOrder.table_number,
         customer_name: createdOrder.customer_name,
+        estimated_minutes: createdOrder.estimated_minutes,
         items: insertedItems,
       });
     }

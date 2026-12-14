@@ -134,6 +134,10 @@ export function updateOrderTabStatus(orderId, tabStatus, payment = null) {
   if (Array.isArray(payment?.payment_breakdown)) {
     payload.payment_breakdown = payment.payment_breakdown;
   }
+  if (payment?.discount_type) {
+    payload.discount_type = payment.discount_type;
+    payload.discount_value = Number(payment.discount_value) || 0;
+  }
   return request(`/api/orders/${orderId}/tab`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
@@ -176,6 +180,13 @@ export function estimateOrderTime(items) {
   return request('/api/estimate', {
     method: 'POST',
     body: JSON.stringify({ items }),
+  });
+}
+
+export function parseOrderText(text) {
+  return request('/api/estimate/parse-order', {
+    method: 'POST',
+    body: JSON.stringify({ text }),
   });
 }
 
