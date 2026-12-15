@@ -1,7 +1,3 @@
-================================================================
-PANDUAN DEPLOY GRATIS KE VERCEL (TANPA KARTU KREDIT)
-================================================================
-
 1. PUSH PERUBAHAN TERBARU KE GITHUB
 ----------------------------------
 Jalankan di terminal PowerShell (folder orangebox-kds):
